@@ -53,3 +53,18 @@ test('muestra suministrada, si se proporciona localmente', {skip:!process.env.PU
  assert.equal(r.records.length,6);assert.equal(r.unitCount,5);
  assert.equal(r.tabDate,'2026-11-18');assert.equal(r.sourceDate,'2026-11-24');
 });
+
+test('admite REG. ausente como nulo y no exime la validación del renglón',async()=>{
+ const r=await parseWorkbook(await fixture((w,s)=>s.getCell('A12').value=null));
+ assert.equal(r.records.find(x=>x.unit==='C-54').registry,null);
+ assert.ok(r.warnings.some(x=>x.code==='MISSING_REGISTRY'&&x.row===12));
+ assert.equal(r.records.filter(x=>x.unit==='T-16').length,2);
+ for(const a of ['error','0.25'])await assert.rejects(parseWorkbook(await fixture((w,s)=>s.getCell('A12').value=a)),{code:'WORKBOOK_ROW'});
+ await assert.rejects(parseWorkbook(await fixture((w,s)=>{s.getCell('A12').value=null;s.getCell('D12').value='T-54';})),{code:'WORKBOOK_ROW'});
+});
+test('original Puebla 30 de noviembre (privado)', {skip:!process.env.PUEBLA_NOV30_XLSX},async()=>{
+ const r=await parseWorkbook(fs.readFileSync(process.env.PUEBLA_NOV30_XLSX));
+ assert.equal(r.sourceDate,'2026-11-30');assert.equal(r.records.length,9);assert.equal(r.unitCount,8);
+ assert.equal(r.records.filter(r=>r.unit==='T-16').length,2);
+ assert.equal(r.records.find(r=>r.unit==='C-54').registry,null);
+});

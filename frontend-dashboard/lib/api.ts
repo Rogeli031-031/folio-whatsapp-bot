@@ -4297,3 +4297,28 @@ export async function requestIgfMorelosTaller<T>(
   if (!response.ok) throw new Error(data.error || "Carga de taller de Morelos no disponible.");
   return data;
 }
+
+export type IgfSanLuisTallerPreview = {
+  sourceDate: string | null;
+  latestEntry: string | null;
+  printedTotal: number | null;
+  calculatedTotal: number;
+  rowCount: number;
+  unitCount: number;
+  warnings: { row: number | null; unit: string | null; code: string }[];
+  records: { sourceRow: number; unit: string; kind: string; section: string; fault: string | null; repairCost: number | null; exitAsReported: string | null; exitTiming: "posterior_al_corte" | "anotada_al_corte" | "no_interpretada" | null }[];
+  confirm: string;
+};
+export async function requestIgfSanLuisTaller<T>(
+  token: string, step: "acceso" | "preview" | "confirm",
+  body?: {xlsx: string; confirm?: string; reportDate?: string; dateConfirmed?: boolean}
+): Promise<T> {
+  const response = await fetch(getApiUrl("/api/dashboard/igf-diario-taller-san-luis/" + step), {
+    method: body ? "POST" : "GET", cache: "no-store",
+    headers: { Authorization: `Bearer ${token}`, ...(body ? {"Content-Type":"application/json"} : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Carga de taller de San Luis Potosí no disponible.");
+  return data;
+}
