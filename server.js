@@ -16192,6 +16192,30 @@ for (const step of ["preview", "confirm"]) {
   });
 }
 
+const igfSanLuisWorkshopUpload = require("./lib/igf-san-luis-taller-upload")
+  .createUpload({ pool, businessDate: getForecastBusinessTodayYmd });
+
+app.get("/api/dashboard/igf-diario-taller-san-luis/acceso", dashboardAuthMiddleware, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    return res.json({ allowed: await igfSanLuisWorkshopUpload.canUpload(req.dashboardAuth.actor_id) });
+  } catch {
+    return res.status(503).json({ error: "Carga de taller de San Luis Potosí no disponible." });
+  }
+});
+for (const step of ["preview", "confirm"]) {
+  app.post("/api/dashboard/igf-diario-taller-san-luis/" + step, dashboardAuthMiddleware, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      return res.json(await igfSanLuisWorkshopUpload[step](req.dashboardAuth.actor_id, req.body));
+    } catch (e) {
+      const status = [403,409,422].includes(e.status) ? e.status : 503;
+      const errors = {403:"Tu cuenta no tiene acceso a la carga de San Luis Potosí.",409:"Vuelve a generar la vista previa.",422:"El archivo no corresponde al formato de taller de San Luis Potosí.",503:"La carga de taller de San Luis Potosí no está disponible."};
+      return res.status(status).json({ error: e.code === "CONFIRM_REPORT_DATE" ? "Confirma la fecha indicada en el reporte de San Luis Potosí; no puede ser futura." : e.code === "REPORT_BEFORE_LAST_ENTRY" ? "La fecha del corte es anterior al último ingreso reportado. Verifica la fecha real." : errors[status] });
+    }
+  });
+}
+
 const igfMorelosWorkshopUpload = require("./lib/igf-morelos-taller-upload")
   .createUpload({ pool, businessDate: getForecastBusinessTodayYmd });
 
