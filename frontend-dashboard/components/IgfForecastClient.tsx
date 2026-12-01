@@ -147,6 +147,8 @@ type AcumuladoPlantHit = {
   financials?: IgfDiarioAcumuladoRow["financials"];
   missing?: string[];
   missing_components?: { margen?: string[]; hg?: string[] };
+  hg_reference?: { desde: string; hasta: string; dias: number; dias_proyectados: number };
+  expense_reference?: string;
 };
 
 function acumuladoLookup(
@@ -593,13 +595,16 @@ export function IgfForecastContent() {
         });
         if (cancel) return;
         const next: Record<string, AcumuladoPlantHit> = {};
-        for (const row of data.rows || []) {
+        for (const item of data.rows || []) {
+          const row = item as typeof item & Pick<AcumuladoPlantHit, "hg_reference" | "expense_reference">;
           const hit = {
             margen: row.margen,
             hg: row.hg,
             financials: row.financials,
             missing: row.missing,
             missing_components: row.missing_components,
+            hg_reference: row.hg_reference,
+            expense_reference: row.expense_reference,
           };
           for (const key of [row.plant_code, row.empresa, row.canon, row.igf_label]) {
             const text = String(key || "").trim();
@@ -2104,6 +2109,14 @@ export function IgfForecastContent() {
                     }`}
                   >
                     {r.empresa}
+                    {!isZona && igfTableMode === "igf_diario" && acumuladoByPlant && (() => {
+                      const hit = acumuladoLookup(r, acumuladoByPlant);
+                      if (!hit?.hg_reference && !hit?.expense_reference) return null;
+                      return <div className="mt-1 space-y-0.5 font-normal text-amber-300">
+                        {hit.hg_reference && <div>HG estimado · {hit.hg_reference.dias} días comparables ({hit.hg_reference.desde} a {hit.hg_reference.hasta})</div>}
+                        {hit.expense_reference && <div>Gasto de referencia · {hit.expense_reference} (no es presupuesto del mes)</div>}
+                      </div>;
+                    })()}
                   </td>
                   {miniCols.map((c) => {
                     const v = r[c.key];
