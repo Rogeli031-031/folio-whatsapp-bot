@@ -366,6 +366,32 @@ function margenBrutoLocal(precio: number | null, costo: number | null, flete: nu
   return precio - costo - flete;
 }
 
+function margenHistorialPeriodo(year: number, month: number) {
+  const first = Date.UTC(year, month - 1, 1);
+  const fechas = [4, 3, 2, 1].map((offset) =>
+    new Date(first - offset * 86_400_000).toISOString().slice(0, 10)
+  );
+  return {
+    year: month === 1 ? year - 1 : year,
+    month: month === 1 ? 12 : month - 1,
+    fechas,
+  };
+}
+
+function margenHistorialFilas(fechas: string[], days: IgfDiarioMargenDia[]) {
+  const byDate = new Map(days.map((day) => [day.fecha, day]));
+  return fechas.map((fecha) => {
+    const day = byDate.get(fecha);
+    return {
+      fecha,
+      precio: day?.precio ?? null,
+      costo: day?.costo_kg ?? null,
+      flete: day?.flete_kg ?? null,
+      margen: day?.margen_bruto ?? null,
+    };
+  });
+}
+
 function emptyMargenRanges() {
   return {
     precio: { desde: "", hasta: "", valor: "" },
@@ -449,10 +475,14 @@ export function IgfForecastContent() {
   const [gastoEdit, setGastoEdit] = useState<{ plant: string; field: "operativos" | "corporativos"; draft: string } | null>(null);
   const [gastoSaving, setGastoSaving] = useState(false);
   const [gastoEditError, setGastoEditError] = useState<string | null>(null);
+  const margenRequestRef = useRef(0);
   const [margenModal, setMargenModal] = useState<{
     plant: string;
     label: string;
     corte: string;
+    requestId: number;
+    history: ReturnType<typeof margenHistorialFilas>;
+    historyStatus: "loading" | "loaded" | "error";
     days: ReturnType<typeof margenDraft>[];
     ranges: ReturnType<typeof emptyMargenRanges>;
     error: string | null;
@@ -871,28 +901,42 @@ export function IgfForecastContent() {
     if (!token || !igfForecast) return;
     const plant = String(row.plant_code || row.empresa || "").trim();
     const label = String(row.empresa || plant);
-    setMargenModal({ plant, label, corte: uploadDay.trim(), days: [], ranges: emptyMargenRanges(), error: null });
+    const { year, month } = igfForecast;
+    const previous = margenHistorialPeriodo(year, month);
+    const requestId = ++margenRequestRef.current;
+    const request = { token, plant_code: plant, upload_day: uploadDay.trim(), version_as_of_corte: versionAsOfCorte };
+    setMargenModal({
+      plant,
+      label,
+      corte: request.upload_day,
+      requestId,
+      days: [],
+      history: margenHistorialFilas(previous.fechas, []),
+      historyStatus: "loading",
+      ranges: emptyMargenRanges(),
+      error: null,
+    });
+
+    // El histórico es de consulta. No se mezcla con los borradores editables.
+    void fetchIgfDiarioMargenDiario({ ...request, year: previous.year, month: previous.month })
+      .then((detail) => {
+        setMargenModal((prev) => prev?.requestId === requestId
+          ? { ...prev, history: margenHistorialFilas(previous.fechas, detail.days || []), historyStatus: "loaded" }
+          : prev);
+      })
+      .catch(() => {
+        setMargenModal((prev) => prev?.requestId === requestId ? { ...prev, historyStatus: "error" } : prev);
+      });
+
     try {
-      const detail = await fetchIgfDiarioMargenDiario({
-        token,
-        year: igfForecast.year,
-        month: igfForecast.month,
-        plant_code: plant,
-        upload_day: uploadDay.trim(),
-        version_as_of_corte: versionAsOfCorte,
-      });
-      setMargenModal({
-        plant,
-        label,
-        corte: detail.corte,
-        days: (detail.days || []).map(margenDraft),
-        ranges: emptyMargenRanges(),
-        error: null,
-      });
+      const detail = await fetchIgfDiarioMargenDiario({ ...request, year, month });
+      setMargenModal((prev) => prev?.requestId === requestId
+        ? { ...prev, corte: detail.corte, days: (detail.days || []).map(margenDraft) }
+        : prev);
     } catch (error: unknown) {
-      setMargenModal((prev) => (
-        prev ? { ...prev, error: error instanceof Error ? error.message : "No se pudo cargar el margen diario" } : prev
-      ));
+      setMargenModal((prev) => prev?.requestId === requestId
+        ? { ...prev, error: error instanceof Error ? error.message : "No se pudo cargar el margen diario" }
+        : prev);
     }
   };
 
@@ -2356,6 +2400,24 @@ export function IgfForecastContent() {
                           ))}
                         </tr>
                       </thead>
+                      <tbody>
+                        <tr className="border-t border-slate-700 bg-slate-800 text-slate-300">
+                          <th colSpan={5} scope="rowgroup" className="px-2 py-1 text-left text-xs">
+                            Referencia del mes anterior · Solo lectura
+                            {margenModal.historyStatus === "loading" ? " · Cargando…" : null}
+                            {margenModal.historyStatus === "error" ? " · No se pudo cargar el historial" : null}
+                          </th>
+                        </tr>
+                        {margenModal.history.map((day) => (
+                          <tr key={day.fecha} className="border-t border-slate-800 bg-slate-800/40 text-slate-300">
+                            <td className="px-2 py-1 text-left">{`${day.fecha.slice(8, 10)}/${day.fecha.slice(5, 7)}/${day.fecha.slice(0, 4)}`}</td>
+                            {[day.precio, day.costo, day.flete].map((value, index) => (
+                              <td key={index} className="px-2 py-1 text-right">{formatManualDisplay(value) || "—"}</td>
+                            ))}
+                            <td className="px-2 py-1 text-right">{day.margen != null ? day.margen.toFixed(2) : "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
                       <tbody>
                         {margenModal.days.map((day) => {
                           const precio = day.precioRestore ? day.precioAutomatico : day.precio;
