@@ -159,21 +159,27 @@ function notaImporteFrom(
   return Number.isFinite(n) ? n : 0;
 }
 
-function readSavedSheet(): { plantaId: number | null; year: number | null; month: number | null } {
+function comprasCurrentPeriod(date: Date) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "America/Mexico_City",
+    year: "numeric",
+    month: "numeric",
+  }).formatToParts(date);
+  return {
+    year: Number(parts.find((part) => part.type === "year")?.value),
+    month: Number(parts.find((part) => part.type === "month")?.value),
+  };
+}
+
+function readSavedPlanta(): number | null {
   try {
     const raw = localStorage.getItem(COMPRAS_SHEET_KEY);
-    if (!raw) return { plantaId: null, year: null, month: null };
-    const saved = JSON.parse(raw) as { plantaId?: unknown; year?: unknown; month?: unknown };
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { plantaId?: unknown };
     const plantaId = Number(saved.plantaId);
-    const year = Number(saved.year);
-    const month = Number(saved.month);
-    return {
-      plantaId: Number.isInteger(plantaId) && plantaId > 0 ? plantaId : null,
-      year: Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : null,
-      month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : null,
-    };
+    return Number.isInteger(plantaId) && plantaId > 0 ? plantaId : null;
   } catch {
-    return { plantaId: null, year: null, month: null };
+    return null;
   }
 }
 
@@ -184,9 +190,9 @@ export function ComprasClient() {
   const [sinPermiso, setSinPermiso] = useState(false);
   const [plantas, setPlantas] = useState<{ id: number; nombre: string }[]>([]);
   const [plantaId, setPlantaId] = useState<number | null>(null);
-  const now = useMemo(() => new Date(), []);
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const now = useMemo(() => comprasCurrentPeriod(new Date()), []);
+  const [year, setYear] = useState(now.year);
+  const [month, setMonth] = useState(now.month);
   const [sheetReady, setSheetReady] = useState(false);
   const [savedPlantaId, setSavedPlantaId] = useState<number | null>(null);
   const [data, setData] = useState<ComprasMonthResponse | null>(null);
@@ -222,17 +228,17 @@ export function ComprasClient() {
   }, [searchParams]);
 
   useEffect(() => {
-    const saved = readSavedSheet();
-    if (saved.year != null) setYear(saved.year);
-    if (saved.month != null) setMonth(saved.month);
-    if (saved.plantaId != null) setSavedPlantaId(saved.plantaId);
+    const current = comprasCurrentPeriod(new Date());
+    setYear(current.year);
+    setMonth(current.month);
+    setSavedPlantaId(readSavedPlanta());
     setSheetReady(true);
   }, []);
 
   useEffect(() => {
     if (!sheetReady || plantaId == null) return;
-    localStorage.setItem(COMPRAS_SHEET_KEY, JSON.stringify({ plantaId, year, month }));
-  }, [sheetReady, plantaId, year, month]);
+    localStorage.setItem(COMPRAS_SHEET_KEY, JSON.stringify({ plantaId }));
+  }, [sheetReady, plantaId]);
 
   const requestedPlantaId = useMemo(() => {
     const n = Number(searchParams.get("planta_id"));
@@ -290,7 +296,7 @@ export function ComprasClient() {
   }, [loadMonth]);
 
   const years = useMemo(() => {
-    const y = now.getFullYear();
+    const y = now.year;
     const set = new Set([y - 2, y - 1, y, y + 1, year]);
     return Array.from(set).sort((a, b) => a - b);
   }, [now, year]);

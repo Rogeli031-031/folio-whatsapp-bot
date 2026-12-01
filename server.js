@@ -15701,6 +15701,36 @@ app.get("/api/arr/annual-category-analysis", dashboardAuthMiddleware, async (req
   }
 });
 
+async function loadIgfMonthWithExpenseSources(client, opts) {
+  const payload = await igfDiarioGrafica.loadIgfDiarioAcumulado(client, opts);
+  const { year, month } = opts;
+  const finance = require("./lib/igf-diario-monthly-financials");
+  if (!finance.usesOctoberContract(year, month)) return payload;
+  const current = opts.expenseRows ?? await igfDiarioGastosDesglose.listMonth(client, year, month);
+  const find = (items, row) => (items || []).find(item =>
+    [row.plant_code, row.empresa, row.canon].some(key =>
+      key && dashboardArrForecast.plantsEquivalent(item.plant_code, key))
+  );
+  const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+  const isProjection = typeof payload.corte_ymd === "string" && payload.corte_ymd.startsWith(monthKey + "-");
+  const priorYear = month === 1 ? year - 1 : year;
+  const priorMonth = month === 1 ? 12 : month - 1;
+  const prior = isProjection && (payload.rows || []).some(row => !find(current, row))
+    ? await igfDiarioGastosDesglose.listMonth(client, priorYear, priorMonth)
+    : [];
+  payload.rows = (payload.rows || []).map((row) => {
+    const present = find(current, row);
+    const reference = present ? null : find(prior, row);
+    const view = present ? igfDiarioGastosDesglose.publicRow(present, year, month)
+      : reference ? igfDiarioGastosDesglose.publicRow(reference, priorYear, priorMonth) : null;
+    const financials = finance.applyExpenses(row.financials, view && view.componentes);
+    return { ...row, financials, margen: financials.margenKg, hg: financials.hgKg,
+      ...(reference ? { expense_reference: `${priorYear}-${String(priorMonth).padStart(2, "0")}` } : {}),
+    };
+  });
+  return payload;
+}
+
 app.get("/api/dashboard/igf-diario-acumulado", dashboardAuthMiddleware, async (req, res) => {
   if (dashboardBlockGAFinancialKpis(req, res)) return;
   if (dashboardBlockGVForbidden(req, res)) return;
@@ -15727,30 +15757,12 @@ app.get("/api/dashboard/igf-diario-acumulado", dashboardAuthMiddleware, async (r
     } catch (error) {
       console.error("[igf-diario-acumulado] pronostico", error && error.message ? error.message : error);
     }
-    const payload = await igfDiarioGrafica.loadIgfDiarioAcumulado(client, {
-      plants,
-      year,
-      month,
-      uploadDay,
-      corteYmd: uploadDay,
-      versionAsOfCorte,
-      projection,
+    const expenseRows = igfDiarioGastosDesglose.usesDetailedExpenseLayout(year, month)
+      ? await igfDiarioGastosDesglose.listMonth(client, year, month) : [];
+    const payload = await loadIgfMonthWithExpenseSources(client, {
+      plants, year, month, uploadDay, corteYmd: uploadDay, versionAsOfCorte, projection, expenseRows,
       loadPrecio: (plantName, y, m) => dashboardArrForecast.loadPrecioDiario(client, plantName, y, m),
     });
-    const monthlyFinancials = require("./lib/igf-diario-monthly-financials");
-    if (monthlyFinancials.usesOctoberContract(year, month)) {
-      const expenseRows = await igfDiarioGastosDesglose.listMonth(client, year, month);
-      payload.rows = (payload.rows || []).map((row) => {
-        const found = (expenseRows || []).find((item) =>
-          dashboardArrForecast.plantsEquivalent(item.plant_code, row.plant_code)
-          || dashboardArrForecast.plantsEquivalent(item.plant_code, row.empresa)
-          || dashboardArrForecast.plantsEquivalent(item.plant_code, row.canon)
-        );
-        const view = found ? igfDiarioGastosDesglose.publicRow(found, year, month) : null;
-        const financials = monthlyFinancials.applyExpenses(row.financials, view && view.componentes);
-        return { ...row, financials, margen: financials.margenKg, hg: financials.hgKg };
-      });
-    }
     res.json(payload);
   } catch (error) {
     console.error("[igf-diario-acumulado]", error && error.message ? error.message : error);
@@ -16485,8 +16497,10 @@ app.get("/api/arr/dashboard-excel", dashboardAuthMiddleware, async (req, res) =>
     }
     if (individualInsights) forecastOpts.igfDailyInsights = individualInsights;
     const igfDiarioTodas = /^(1|true|yes)$/i.test(String(req.query.igf_diario_todas || "").trim());
+    let dailyExportPlants = resolvedPlant ? [resolvedPlant] : [];
     if (!requirePlant && igfDiarioTodas) {
       const plants = await dashboardArrForecast.listIgfDiarioProvinciaPlants(client, year, month);
+      dailyExportPlants = plants.filter(plant => igfDashboardScope.canAccessPlant(req.dashboardAuth, plant.plantaId));
       const miniAll = await computeIgfForecastMiniPayload(client, igfForecast, year, month, uploadDay);
       const manualRowsTodas = await igfDiarioGastosManuales.listMonth(client, year, month);
       const desgloseRowsTodas = igfDiarioGastosDesglose.usesDetailedExpenseLayout(year, month)
@@ -16597,6 +16611,16 @@ app.get("/api/arr/dashboard-excel", dashboardAuthMiddleware, async (req, res) =>
         forecastOpts.igfWeeklyTodasSummary = todasWeek.resumen;
         forecastOpts.igfWeeklySummaryMetric = todasMetric;
       }
+    }
+    const exportPeriod = `${year}-${String(month).padStart(2, "0")}-`;
+    if (uploadDay && uploadDay.startsWith(exportPeriod) && dailyExportPlants.length &&
+        forecastOpts.pronosticoProjection && igfDiarioGastosDesglose.usesDetailedExpenseLayout(year, month)) {
+      forecastOpts.igfDailyMonthProjection = await loadIgfMonthWithExpenseSources(client, {
+        plants: dailyExportPlants, year, month, uploadDay, corteYmd: uploadDay,
+        versionAsOfCorte: versionAsOfCorteExcel, includeFinancialDays: true,
+        projection: forecastOpts.pronosticoProjection,
+        loadPrecio: (name, y, m) => dashboardArrForecast.loadPrecioDiario(client, name, y, m),
+      });
     }
     const acapulcoExport = String(plantCode || "").toLowerCase() === "acapulco";
     if (forecastOpts.igfWeeklySummary && acapulcoExport) {
