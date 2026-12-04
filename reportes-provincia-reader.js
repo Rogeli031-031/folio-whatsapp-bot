@@ -1,0 +1,166 @@
+"use strict";
+const crypto = require("node:crypto");
+const PATH = "/api/reportes-provincia/v1/consulta";
+const PLANTS = Object.freeze({
+  ACAPULCO: [1, "Acapulco", [1,11,12]], PUEBLA: [2,"Puebla",[2,14]],
+  TEHUACAN: [3,"Tehuacan",[3,15]], QUERETARO: [4,"Queretaro",[4,16]],
+  SANLUIS: [5,"San Luis",[5,18]], MORELOS: [6,"Morelos",[6,13]],
+});
+const query = (text, values) => ({text, values});
+const qText = (inner, params) => query(`${inner} LIMIT 201`, params);
+const dates = ({code,from,to})=>[code,from,to];
+const ids = ({ids,from,to})=>[ids,from,to];
+function day(value) {
+  if (typeof value!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d=new Date(value+"T00:00:00Z");
+  return Number.isNaN(+d) || d.toISOString().slice(0,10)!==value ? null : d;
+}
+const folioFields = `f.id, coalesce(f.numero_folio,f.folio_codigo) AS folio,
+ f.planta_id, f.estatus, f.categoria, f.subcategoria, f.concepto, f.prioridad,
+ coalesce(f.importe,f.monto) AS importe, f.creado_en, f.updated_at`;
+const folioGuard = "f.planta_id=ANY($1::int[]) AND coalesce(f.solo_zp_ad,false) IS FALSE";
+const workshop = Object.freeze({
+  PUEBLA:"puebla", TEHUACAN:"tehuacan", QUERETARO:"queretaro",
+  SANLUIS:"san_luis", MORELOS:"morelos"
+});
+const F = Object.freeze({
+  ventas_cliente: {period:true, make:v=>qText(`SELECT fecha, cliente_norm AS cliente, canal, subcanal, kg
+    FROM arr.ventas_diarias_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+    ORDER BY fecha, cliente_norm, canal, subcanal`,dates(v))},
+  comisiones_descuentos: {period:true, make:v=>qText(`
+    WITH c AS (
+      SELECT fecha, cliente_norm, monto, 'concentrado_arr' AS fuente FROM arr.descuentos_diarios_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+      UNION ALL SELECT fecha, cliente_norm, monto, 'factura_arr' FROM arr.descuentos_factura WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+      UNION ALL SELECT fecha, cliente_norm, monto, 'nota_arr' FROM arr.descuentos_notas WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+      UNION ALL SELECT fecha, cliente_norm, monto, 'extra_arr' FROM arr.descuentos_comision_extra WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+      UNION ALL SELECT fecha, cliente_norm, monto, 'diarias_arr' FROM arr.descuentos_diarias_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+    )
+    SELECT c.fecha,c.cliente_norm AS cliente,c.fuente,c.monto,
+      EXISTS(SELECT 1 FROM arr.ventas_diarias_cliente v
+      WHERE v.plant_code=$1 AND v.fecha=c.fecha AND v.cliente_norm=c.cliente_norm) AS compra_misma_fecha
+    FROM c ORDER BY fecha,cliente,fuente`,dates(v)),
+    caveat:"No sumar fuentes entre sí ni interpretar el concentrado como comisión pagada."},
+  compras: {period:true, make:({ids:pp,from,to})=>qText(`SELECT c.fecha, c.id AS referencia,
+    p.nombre AS proveedor, c.kg AS kg_registrado,c.importe AS importe_registrado,
+    e.excel_kg AS kg_excel,e.excel_importe AS importe_excel, e.provenance AS origen,
+    ft.tarifa AS tarifa_flete_registrada
+    FROM arr.compras c LEFT JOIN arr.compras_proveedores p ON p.id=c.proveedor_id AND p.planta_id=c.planta_id
+    LEFT JOIN arr.compras_effective e ON e.compra_id=c.id
+    LEFT JOIN arr.compras_flete_diario ft ON ft.planta_id=c.planta_id AND ft.proveedor_id=c.proveedor_id AND ft.fecha=c.fecha
+    WHERE c.planta_id=ANY($1::int[]) AND c.fecha BETWEEN $2::date AND $3::date
+    ORDER BY c.fecha,c.id`,[pp,from,to])},
+  hg: {period:true, make:({code,ids:pp,from,to})=>qText(`
+    WITH a AS(SELECT fecha, hg_pct FROM arr.hg_diario WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date),
+    b AS(SELECT fecha,sum(hg_kilos) AS hg_kilos FROM arr.compras_hg WHERE planta_id=ANY($4::int[]) AND fecha BETWEEN $2::date AND $3::date GROUP BY fecha)
+    SELECT coalesce(a.fecha,b.fecha) AS fecha,a.hg_pct,b.hg_kilos FROM a FULL JOIN b USING(fecha) ORDER BY 1`,[code,from,to,pp])},
+  precios: {period:true,make:v=>qText(`SELECT fecha,precio_lleno_kilo_max,total_kilos,subsidio,precio
+    FROM arr.precio_diario WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date ORDER BY fecha`,dates(v))},
+  forecast_arr: {period:true,month:true, make:v=>qText(`SELECT year,month,canal,subcanal,kg_actual,kg_proyectado,kg_forecast,desc_actual,desc_proyectado,desc_forecast,desc_kg_forecast,updated_at
+    FROM arr.forecast_mensual WHERE plant_code=$1 AND (year,month)=
+    (extract(year FROM $2::date),extract(month FROM $2::date)) ORDER BY canal,subcanal`,[v.code,v.from]),
+    caveat:"Componentes ARR por canal. No es el cálculo completo del IGF Forecast."},
+  folios: {period:true, make:v=>qText(`SELECT ${folioFields},
+    EXISTS (SELECT 1 FROM public.folio_archivos a WHERE a.folio_id=f.id) AS tiene_documentos
+    FROM public.folios f WHERE ${folioGuard}
+    AND (coalesce(f.creado_en,f.fecha_creacion AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')::date BETWEEN $2::date AND $3::date
+    ORDER BY f.creado_en DESC NULLS LAST,f.id DESC`,ids(v))},
+  folio_historial: {folio:true, make:v=>qText(`SELECT h.estatus,h.creado_en,h.actor_rol
+    FROM public.folio_historial h JOIN public.folios f ON f.id=h.folio_id
+    WHERE ${folioGuard} AND f.id=$2 ORDER BY h.creado_en DESC,h.id DESC`,[v.ids,v.folio])},
+  folio_documentos: {folio:true, make:v=>qText(`SELECT a.id,a.tipo,a.status,a.file_name,a.mime_type,a.subido_en,a.monto
+    FROM public.folio_archivos a JOIN public.folios f ON f.id=a.folio_id
+    WHERE ${folioGuard} AND f.id=$2 ORDER BY a.id`,[v.ids,v.folio]),
+    caveat:"Solo metadatos; el archivo se abre en el Dashboard con sus permisos."},
+  seh_equipos: {make:v=>qText(`SELECT id,categoria,nombre,vence,autotanque,locacion,componente,updated_at,
+    (foto_file_name IS NOT NULL) AS tiene_evidencia FROM public.seh_equipos WHERE planta_id=$1
+    ORDER BY vence ASC NULLS LAST, id`,[v.pid])},
+  seh_legal: {make:v=>qText(`SELECT id,doc_no,estatus,vencimiento,vencimiento_na,file_name,updated_at,
+    (file_name IS NOT NULL) AS tiene_documento FROM public.seh_carpetas_legales WHERE planta_id=$1
+    ORDER BY vencimiento ASC NULLS LAST,id`,[v.pid])},
+  taller: {period:true,make:v=>{
+    if(v.planta==="ACAPULCO") return qText(`
+      WITH r AS (SELECT DISTINCT ON (report_date,company_code) id,report_date,company_code,revision,source_layout
+        FROM arr.igf_taller_reporte_revision WHERE plant_code IN ('Acapulco','ACAPULCO')
+        AND report_date BETWEEN $1::date AND $2::date ORDER BY report_date,company_code,revision DESC,id DESC)
+      SELECT r.report_date,r.company_code,r.revision,r.source_layout,u.eco AS unidad,u.section
+      FROM r JOIN arr.igf_taller_reporte_unidad u ON u.revision_id=r.id ORDER BY r.report_date DESC,r.company_code,u.eco`,[v.from,v.to]);
+    const x=workshop[v.planta];
+    return qText(`
+      WITH r AS (SELECT DISTINCT ON (report_date) id,report_date,revision,source_layout
+        FROM arr.igf_${x}_taller_revision WHERE report_date BETWEEN $1::date AND $2::date
+        ORDER BY report_date,revision DESC,id DESC)
+      SELECT r.report_date,r.revision,r.source_layout,d.unit_code AS unidad,d.section,d.kind,d.source_row
+      FROM r JOIN arr.igf_${x}_taller_detalle d ON d.revision_id=r.id
+      ORDER BY r.report_date DESC,d.source_row`,[v.from,v.to]);
+  }},
+  presupuesto: {period:true,month:true,make:v=>qText(`SELECT planta_id,periodo,numero_pre,categoria,subcategoria,monto,concepto,prioridad,estatus,creado_en
+    FROM public.presupuesto_solicitudes WHERE planta_id=ANY($1::int[]) AND periodo=to_char($2::date,'YYYY-MM')
+    ORDER BY creado_en DESC,id DESC`,[v.ids,v.from])},
+  proyectos: {make:v=>qText(`SELECT codigo,nombre,fecha_inicio,fecha_cierre_estimada,fecha_cierre_real,estatus,aprobado_zp
+    FROM public.proyectos WHERE planta_id=ANY($1::int[]) ORDER BY creado_en DESC,id DESC`,[v.ids])},
+  acciones: {make:v=>qText(`SELECT tema,title,due_date,closed,updated_at
+    FROM arr.action_register_items WHERE planta_id=ANY($1::int[])
+    ORDER BY updated_at DESC,id DESC`,[v.ids])},
+  igf_registrado: {period:true,month:true,make:v=>publishedIgf(v,"igf","compromiso_lines"),
+    caveat:"Versión de origen filtrada por empresa oficial. No equivale al Diario Acumulado ni al Forecast calculado."},
+  meta_igf: {period:true,month:true,make:v=>publishedIgf(v,"igf_meta","meta_lines")},
+  meta_hg:{period:true,month:true,make:v=>qText(`SELECT v.year,v.month,v.version_number,l.categoria,l.prom,l.kilos,l.comision,l.total,l.pct,l.kilos_h,l.is_total_row
+    FROM igf_metahg.versions v JOIN igf_metahg.lines l ON l.version_id=v.id
+    WHERE v.plant_code=$1 AND (v.year,v.month)=(extract(year FROM $2::date),extract(month FROM $2::date))
+      AND v.is_current IS TRUE AND l.is_active IS TRUE ORDER BY l.row_order,l.id`,[v.code.toLowerCase(),v.from])},
+});
+const IGF_LABEL = Object.freeze({
+ ACAPULCO:"Acapulco",PUEBLA:"GT Puebla",TEHUACAN:"Tehuacan",QUERETARO:"GTM Queretaro",SANLUIS:"GTM San Luis",MORELOS:"Morelos"
+});
+function publishedIgf(v,schema,table){
+ return qText(`SELECT v.year,v.month,v.version_number,l.empresa,l.venta_ton,l.margen_kg,l.com_desc_kg,l.gasto_kg,l.impuesto_kg,l.hg_pct,l.hg_kg,
+ l.bancos_planta_kg,l.provision_planta_kg,l.util_oper_kg,l.util_oper_importe,l.gtos_apoyos_corp_kg,l.bancos_corp_kg,l.otros_programas_kg,
+ l.inversiones_kg,l.resultado_final_kg,l.resultado_final_importe
+ FROM ${schema}.versions v JOIN ${schema}.${table} l ON l.version_id=v.id
+ WHERE v.plant_code='GLOBAL' AND l.empresa=$1 AND (v.year,v.month)=(extract(year FROM $2::date),extract(month FROM $2::date))
+  AND v.is_current IS TRUE AND l.is_active IS TRUE ORDER BY v.version_number DESC,l.id`,[IGF_LABEL[v.planta],v.from]);
+}
+function has(obj,k){return Object.prototype.hasOwnProperty.call(obj,k);}
+function allowed(req, env) {
+  const expected=env.PROVINCIA_REPORTS_BRIDGE_KEY;
+  if(typeof expected!=="string"||!/^\w[-\w]{42,127}$/.test(expected))return false;
+  const actual=req.headers.authorization;
+  if(typeof actual!=="string"||actual.length!==7+expected.length||!/^Bearer [A-Za-z0-9_-]+$/.test(actual))return false;
+  return crypto.timingSafeEqual(Buffer.from(actual.slice(7),"utf8"),Buffer.from(expected,"utf8"));
+}
+function build(body) {
+  if(!body||Object.getPrototypeOf(body)!==Object.prototype||Object.keys(body).some(k=>!["reporte","planta","desde","hasta","folio"].includes(k)))return null;
+  const {reporte,planta,desde,hasta,folio}=body;
+  if(typeof reporte!=="string"||typeof planta!=="string"||!has(F,reporte)||!has(PLANTS,planta))return null;
+  const f=F[reporte];
+  if(f.period){const a=day(desde),b=day(hasta);if(!a||!b||b<a||b-a>30*86400000||(f.month&&desde!==hasta))return null;}
+  else if(desde!==undefined||hasta!==undefined)return null;
+  if(f.folio?(!Number.isSafeInteger(folio)||folio<1||folio>2147483647):folio!==undefined)return null;
+  const [pid,code,alias]=PLANTS[planta];
+  try {return {q:f.make({pid,code,ids:alias,from:desde,to:hasta,folio,planta}),caveat:f.caveat};}catch{return null;}
+}
+function attachReader(app,pool,env=process.env){
+  app.post(PATH,async(req,res)=>{
+    res.set("Cache-Control","no-store");
+    if(!allowed(req,env))return res.status(401).json({error:"Sin autorización."});
+    const spec=build(req.body);
+    if(!spec)return res.status(400).json({error:"Reporte, planta o fecha fuera de alcance."});
+    let client,tx=false;
+    try{
+      client=await pool.connect();
+      await client.query("BEGIN READ ONLY");tx=true;
+      await client.query("SET LOCAL statement_timeout='4500ms'");
+      const {rows}=await client.query(spec.q);
+      await client.query("ROLLBACK");tx=false;
+      const out={planta:req.body.planta,reporte:req.body.reporte,consultado_utc:new Date().toISOString(),filas:rows.slice(0,200),truncado:rows.length>200};
+      if(spec.caveat)out.nota=spec.caveat;
+      const serialized=JSON.stringify(out);
+      if(Buffer.byteLength(serialized)>242000)return res.status(422).json({error:"Acota la consulta."});
+      return res.type("application/json").send(serialized);
+    }catch{
+      if(tx&&client){try{await client.query("ROLLBACK");}catch{client.release(true);client=null;}}
+      return res.status(503).json({error:"Reporte temporalmente no disponible."});
+    }finally{if(client)client.release();}
+  });
+}
+module.exports={attachReader,build,allowed,PATH};
