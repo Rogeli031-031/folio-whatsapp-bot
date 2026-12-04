@@ -7,7 +7,19 @@ const PLANTS = Object.freeze({
   SANLUIS: [5,"San Luis",[5,18]], MORELOS: [6,"Morelos",[6,13]],
 });
 const query = (text, values) => ({text, values});
-const qText = (inner, params) => query(`${inner} LIMIT 201`, params);
+const PAGE_SIZE = 200;
+const MAX_OFFSET = 100000;
+const qText = (inner, params) => query(`${inner} LIMIT ${PAGE_SIZE + 1}`, params);
+const sehPage = (v, spec) => {
+  const {column, table, fields} = spec;
+  const key = v.cursor;
+  const after = key ? ` AND CASE WHEN $2::date IS NULL
+    THEN ${column} IS NULL AND id > $3::int
+    ELSE ${column} > $2::date OR (${column} = $2::date AND id > $3::int) OR ${column} IS NULL END` : "";
+  return qText(`SELECT id,${fields},${column}::text AS _pagina_fecha
+    FROM public.${table} WHERE planta_id=$1${after}
+    ORDER BY ${column} ASC NULLS LAST,id ASC`,key ? [v.pid,key[0],key[1]] : [v.pid]);
+};
 const dates = ({code,from,to})=>[code,from,to];
 const ids = ({ids,from,to})=>[ids,from,to];
 function day(value) {
@@ -71,12 +83,11 @@ const F = Object.freeze({
     FROM public.folio_archivos a JOIN public.folios f ON f.id=a.folio_id
     WHERE ${folioGuard} AND f.id=$2 ORDER BY a.id`,[v.ids,v.folio]),
     caveat:"Solo metadatos; el archivo se abre en el Dashboard con sus permisos."},
-  seh_equipos: {make:v=>qText(`SELECT id,categoria,nombre,vence,autotanque,locacion,componente,updated_at,
-    (foto_file_name IS NOT NULL) AS tiene_evidencia FROM public.seh_equipos WHERE planta_id=$1
-    ORDER BY vence ASC NULLS LAST, id`,[v.pid])},
-  seh_legal: {make:v=>qText(`SELECT id,doc_no,estatus,vencimiento,vencimiento_na,file_name,updated_at,
-    (file_name IS NOT NULL) AS tiene_documento FROM public.seh_carpetas_legales WHERE planta_id=$1
-    ORDER BY vencimiento ASC NULLS LAST,id`,[v.pid])},
+  seh_equipos: {keyset:true,make:v=>sehPage(v,{column:"vence",table:"seh_equipos",
+    fields:"categoria,nombre,vence,autotanque,locacion,componente,updated_at,(foto_file_name IS NOT NULL) AS tiene_evidencia"})},
+  seh_legal: {keyset:true,make:v=>sehPage(v,{column:"vencimiento",table:"seh_carpetas_legales",
+    fields:"doc_no,estatus,vencimiento,vencimiento_na,file_name,updated_at,(file_name IS NOT NULL) AS tiene_documento"}),
+    caveat:"Carpetas legales por planta. Esta fuente no valida dictámenes individuales de estación."},
   taller: {period:true,make:v=>{
     if(v.planta==="ACAPULCO") return qText(`
       WITH r AS (SELECT DISTINCT ON (report_date,company_code) id,report_date,company_code,revision,source_layout
@@ -128,8 +139,26 @@ function allowed(req, env) {
   if(typeof actual!=="string"||actual.length!==7+expected.length||!/^Bearer [A-Za-z0-9_-]+$/.test(actual))return false;
   return crypto.timingSafeEqual(Buffer.from(actual.slice(7),"utf8"),Buffer.from(expected,"utf8"));
 }
-function build(body) {
-  if(!body||Object.getPrototypeOf(body)!==Object.prototype||Object.keys(body).some(k=>!["reporte","planta","desde","hasta","folio"].includes(k)))return null;
+function cursorSignature(key, scope, raw) {
+  return crypto.createHmac("sha256",key).update("reportes-provincia:v1:").update(scope)
+    .update(":").update(raw).digest("base64url");
+}
+function cursorRead(token, key, scope, keyset) {
+  if (typeof token!=="string" || !/^[A-Za-z0-9_-]{2,94}\.[A-Za-z0-9_-]{43}$/.test(token)) throw Error("cursor");
+  const [raw,mac]=token.split(".");
+  if(!crypto.timingSafeEqual(Buffer.from(cursorSignature(key,scope,raw)),Buffer.from(mac))) throw Error("cursor");
+  const k=JSON.parse(Buffer.from(raw,"base64url").toString("utf8"));
+  if(keyset ? !Array.isArray(k)||k.length!==2||(k[0]!==null&&!day(k[0]))
+      ||!Number.isInteger(k[1])||k[1]<1||k[1]>2147483647
+    : !Number.isInteger(k)||k<1||k>MAX_OFFSET) throw Error("cursor");
+  return k;
+}
+function cursorMake(key, scope, value) {
+  const raw=Buffer.from(JSON.stringify(value),"utf8").toString("base64url");
+  return raw+"."+cursorSignature(key,scope,raw);
+}
+function build(body,key) {
+  if(!body||Object.getPrototypeOf(body)!==Object.prototype||Object.keys(body).some(k=>!["reporte","planta","desde","hasta","folio","cursor"].includes(k)))return null;
   const {reporte,planta,desde,hasta,folio}=body;
   if(typeof reporte!=="string"||typeof planta!=="string"||!has(F,reporte)||!has(PLANTS,planta))return null;
   const f=F[reporte];
@@ -137,13 +166,20 @@ function build(body) {
   else if(desde!==undefined||hasta!==undefined)return null;
   if(f.folio?(!Number.isSafeInteger(folio)||folio<1||folio>2147483647):folio!==undefined)return null;
   const [pid,code,alias]=PLANTS[planta];
-  try {return {q:f.make({pid,code,ids:alias,from:desde,to:hasta,folio,planta}),caveat:f.caveat};}catch{return null;}
+  try {
+    const scope=JSON.stringify([reporte,planta,desde??null,hasta??null,folio??null]);
+    const cursor=has(body,"cursor") ? cursorRead(body.cursor,key,scope,f.keyset) : null;
+    const q=f.make({pid,code,ids:alias,from:desde,to:hasta,folio,planta,cursor});
+    if(!f.keyset&&cursor!==null){q.text+=` OFFSET $${q.values.length+1}::int`;q.values.push(cursor);}
+    return {q,caveat:f.caveat,scope,cursor,keyset:f.keyset};
+  }catch{return null;}
 }
 function attachReader(app,pool,env=process.env){
   app.post(PATH,async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(!allowed(req,env))return res.status(401).json({error:"Sin autorización."});
-    const spec=build(req.body);
+    const key=env.PROVINCIA_REPORTS_BRIDGE_KEY;
+    const spec=build(req.body,key);
     if(!spec)return res.status(400).json({error:"Reporte, planta o fecha fuera de alcance."});
     let client,tx=false;
     try{
@@ -152,11 +188,25 @@ function attachReader(app,pool,env=process.env){
       await client.query("SET LOCAL statement_timeout='4500ms'");
       const {rows}=await client.query(spec.q);
       await client.query("ROLLBACK");tx=false;
-      const out={planta:req.body.planta,reporte:req.body.reporte,consultado_utc:new Date().toISOString(),filas:rows.slice(0,200),truncado:rows.length>200};
+      const out={planta:req.body.planta,reporte:req.body.reporte,consultado_utc:new Date().toISOString(),filas:[],truncado:false};
       if(spec.caveat)out.nota=spec.caveat;
-      const serialized=JSON.stringify(out);
-      if(Buffer.byteLength(serialized)>242000)return res.status(422).json({error:"Acota la consulta."});
-      return res.type("application/json").send(serialized);
+      // Leave room for the response envelope and signed cursor; shorten pages with large rows.
+      let bytes=0;
+      for(const row of rows.slice(0,PAGE_SIZE)){
+        const {_pagina_fecha,...visible}=row;
+        bytes+=Buffer.byteLength(JSON.stringify(visible))+1;
+        if(bytes>240000)break;
+        out.filas.push(visible);
+      }
+      if(rows.length>0&&!out.filas.length)return res.status(422).json({error:"Una fila es demasiado grande para esta consulta."});
+      if(out.filas.length<rows.length){
+        const last=rows[out.filas.length-1];
+        const next=spec.keyset?[last._pagina_fecha,last.id]:(spec.cursor??0)+out.filas.length;
+        out.truncado=true;
+        if(!spec.keyset&&next>MAX_OFFSET)return res.status(422).json({error:"Acota el periodo para continuar."});
+        out.siguiente_cursor=cursorMake(key,spec.scope,next);
+      }
+      return res.type("application/json").send(JSON.stringify(out));
     }catch{
       if(tx&&client){try{await client.query("ROLLBACK");}catch{client.release(true);client=null;}}
       return res.status(503).json({error:"Reporte temporalmente no disponible."});
