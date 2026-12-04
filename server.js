@@ -212,6 +212,11 @@ const pool = new Pool({
   connectionTimeoutMillis: Number.isFinite(_pgConnTimeout) && _pgConnTimeout > 0 ? _pgConnTimeout : 15000,
 });
 
+// Disabled unless deliberately configured with the connector-only key.
+if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
+  require("./reportes-provincia-reader").attachReader(app, pool);
+}
+
 const eksRuntime = directorIaEks.createEksRuntime({
   env: process.env,
   operationalPool: pool,
