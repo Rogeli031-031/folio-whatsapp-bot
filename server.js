@@ -215,9 +215,9 @@ const pool = new Pool({
 // Disabled unless deliberately configured with the connector-only key.
 if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
   require("./reportes-provincia-reader").attachReader(app, pool, process.env, {
-    igf_diario_acumulado: async (client, pid, corte) => {
-      const year = Number(corte.slice(0,4));
-      const month = Number(corte.slice(5,7));
+    igf_diario_acumulado: async (client, pid, periodo, corte) => {
+      const year = Number(periodo.slice(0,4));
+      const month = Number(periodo.slice(5,7));
       const listed = await dashboardArrForecast.listIgfDiarioProvinciaPlants(client, year, month);
       const plants = listed.filter((plant) => Number(plant && plant.plantaId) === pid);
       if (plants.length !== 1) return [];
@@ -231,7 +231,8 @@ if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
       const rows = payload.rows || [];
       if (rows.length > 1 || (rows[0] && rows[0].canon !== plants[0].canon)) throw new Error("IGF fuera de alcance");
       return rows.map((row) => ({
-        empresa: row.empresa, corte_ymd: payload.corte_ymd,
+        empresa: row.empresa, periodo: periodo.slice(0,7), corte_ymd: payload.corte_ymd,
+        estado: payload.corte_ymd.startsWith(periodo.slice(0,7) + "-") ? "abierto" : "cerrado",
         margen: row.margen, hg: row.hg, financials: row.financials ?? null,
         expense_reference: row.expense_reference ?? null,
         hg_reference: row.hg_reference ?? null,
