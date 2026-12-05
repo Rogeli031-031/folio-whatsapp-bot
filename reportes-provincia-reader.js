@@ -36,6 +36,32 @@ const workshop = Object.freeze({
   SANLUIS:"san_luis", MORELOS:"morelos"
 });
 const F = Object.freeze({
+  ventas_arr_actualizadas: {period:true,make:v=>qText(`
+  WITH calendario AS (
+    SELECT $2::date + gs.n AS fecha
+    FROM generate_series(0, $3::date - $2::date) AS gs(n)
+  ), corte AS (
+    SELECT fecha, count(*) AS registros,
+      count(*) FILTER (WHERE kg IS NULL) AS registros_sin_kg,
+      count(*) FILTER (WHERE canal IS NULL OR canal NOT IN ('Casa','Comisionista')) AS registros_otro_canal,
+      sum(kg::numeric) AS total_kg,
+      coalesce(sum(kg::numeric) FILTER (WHERE canal='Casa'),0) AS casa_kg,
+      coalesce(sum(kg::numeric) FILTER (WHERE canal='Comisionista'),0) AS comisionistas_kg,
+      coalesce(sum(kg::numeric) FILTER (WHERE canal IS NULL OR canal NOT IN ('Casa','Comisionista')),0) AS otros_kg
+    FROM arr.ventas_diarias_cliente
+    WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+    GROUP BY fecha
+  )
+  SELECT c.fecha::text, coalesce(r.registros,0)::int AS registros,
+    coalesce(r.registros_sin_kg,0)::int AS registros_sin_kg,
+    coalesce(r.registros_otro_canal,0)::int AS registros_otro_canal,
+    r.total_kg,r.casa_kg,r.comisionistas_kg,r.otros_kg,
+    CASE WHEN r.registros IS NULL THEN 'sin_registros'
+      WHEN r.registros_sin_kg>0 THEN 'registros_sin_kilos'
+      ELSE 'cargado_cierre_no_confirmado' END AS estado
+  FROM calendario c LEFT JOIN corte r USING(fecha)
+  ORDER BY c.fecha`,dates(v)),
+    caveat:"Totales ARR en kg, de la fuente actualizada del Dashboard, no del corte histórico. Sin registros no equivale a cero; cargar filas no confirma cierre."},
   ventas_cliente: {period:true, make:v=>qText(`SELECT fecha, cliente_norm AS cliente, canal, subcanal, kg
     FROM arr.ventas_diarias_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
     ORDER BY fecha, cliente_norm, canal, subcanal`,dates(v))},
