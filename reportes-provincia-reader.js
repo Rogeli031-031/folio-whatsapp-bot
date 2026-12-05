@@ -83,6 +83,7 @@ const F = Object.freeze({
     FROM public.folio_archivos a JOIN public.folios f ON f.id=a.folio_id
     WHERE ${folioGuard} AND f.id=$2 ORDER BY a.id`,[v.ids,v.folio]),
     caveat:"Solo metadatos; el archivo se abre en el Dashboard con sus permisos."},
+  seh_cumplimiento: {compute:true,caveat:"Indicador oficial del Dashboard al día de consulta, por planta; no acredita cada visita o dictamen de estación."},
   seh_equipos: {keyset:true,make:v=>sehPage(v,{column:"vence",table:"seh_equipos",
     fields:"categoria,nombre,vence,autotanque,locacion,componente,updated_at,(foto_file_name IS NOT NULL) AS tiene_evidencia"})},
   seh_legal: {keyset:true,make:v=>sehPage(v,{column:"vencimiento",table:"seh_carpetas_legales",
@@ -112,6 +113,7 @@ const F = Object.freeze({
   acciones: {make:v=>qText(`SELECT tema,title,due_date,closed,updated_at
     FROM arr.action_register_items WHERE planta_id=ANY($1::int[])
     ORDER BY updated_at DESC,id DESC`,[v.ids])},
+  igf_diario_acumulado: {compute:true,period:true,month:true,caveat:"Mismo cálculo del Dashboard. Usa el mismo día de corte como desde y hasta; puede incluir proyección."},
   igf_registrado: {period:true,month:true,make:v=>publishedIgf(v,"igf","compromiso_lines"),
     caveat:"Versión de origen filtrada por empresa oficial. No equivale al Diario Acumulado ni al Forecast calculado."},
   meta_igf: {period:true,month:true,make:v=>publishedIgf(v,"igf_meta","meta_lines")},
@@ -166,6 +168,7 @@ function build(body,key) {
   else if(desde!==undefined||hasta!==undefined)return null;
   if(f.folio?(!Number.isSafeInteger(folio)||folio<1||folio>2147483647):folio!==undefined)return null;
   const [pid,code,alias]=PLANTS[planta];
+  if(f.compute) return has(body,"cursor") ? null : {compute:reporte,pid,from:desde,caveat:f.caveat};
   try {
     const scope=JSON.stringify([reporte,planta,desde??null,hasta??null,folio??null]);
     const cursor=has(body,"cursor") ? cursorRead(body.cursor,key,scope,f.keyset) : null;
@@ -174,7 +177,7 @@ function build(body,key) {
     return {q,caveat:f.caveat,scope,cursor,keyset:f.keyset};
   }catch{return null;}
 }
-function attachReader(app,pool,env=process.env){
+function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
   app.post(PATH,async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(!allowed(req,env))return res.status(401).json({error:"Sin autorización."});
@@ -186,7 +189,9 @@ function attachReader(app,pool,env=process.env){
       client=await pool.connect();
       await client.query("BEGIN READ ONLY");tx=true;
       await client.query("SET LOCAL statement_timeout='4500ms'");
-      const {rows}=await client.query(spec.q);
+      const rows=spec.compute
+        ? await (has(computed,spec.compute) ? computed[spec.compute](client,spec.pid,spec.from) : Promise.reject(new Error("Reporte no configurado")))
+        : (await client.query(spec.q)).rows;
       await client.query("ROLLBACK");tx=false;
       const out={planta:req.body.planta,reporte:req.body.reporte,consultado_utc:new Date().toISOString(),filas:[],truncado:false};
       if(spec.caveat)out.nota=spec.caveat;
