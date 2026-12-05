@@ -1,6 +1,12 @@
 -- Infrastructure only. Does not load or update operational records.
 -- Apply only in the approved reports datastore with separate publisher/reader grants.
 BEGIN;
+DO $
+BEGIN
+  IF current_database() <> 'provincia_reportes_db' THEN
+    RAISE EXCEPTION 'Apply only to the private reporting database';
+  END IF;
+END $;
 CREATE SCHEMA IF NOT EXISTS provincia_productividad;
 REVOKE ALL ON SCHEMA provincia_productividad FROM PUBLIC;
 
