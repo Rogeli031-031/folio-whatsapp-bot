@@ -221,4 +221,9 @@ function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
     }finally{if(client)client.release();}
   });
 }
-module.exports={attachReader,build,allowed,PATH};
+function plantScope(planta) {
+  if (typeof planta!=="string" || !has(PLANTS,planta)) return null;
+  const [pid,,ids]=PLANTS[planta];
+  return {pid,ids:[...ids]};
+}
+module.exports={attachReader,build,allowed,plantScope,PATH};
