@@ -223,9 +223,12 @@ if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
       if (plants.length !== 1) return [];
       const projection = await dashboardArrForecast.buildPronosticoProjectionContext(client, year, month, corte);
       const expenseRows = igfDiarioGastosDesglose.usesDetailedExpenseLayout(year, month)
-        ? await igfDiarioGastosDesglose.listMonth(client, year, month) : [];
+        ? (await igfDiarioGastosDesglose.listMonthReadOnly(client, year, month) ?? []) : [];
+      const marginOverrides = igfDiarioMargenManual.captureEnabled(year, month)
+        ? await igfDiarioMargenManual.listMonthOverridesReadOnly(client, year, month) : [];
       const payload = await loadIgfMonthWithExpenseSources(client, {
-        plants, year, month, uploadDay: corte, corteYmd: corte, versionAsOfCorte: false, projection, expenseRows,
+        plants, year, month, uploadDay: corte, corteYmd: corte, versionAsOfCorte: false,
+        projection, expenseRows, marginOverrides, readOnly: true,
         loadPrecio: (plantName, y, m) => dashboardArrForecast.loadPrecioDiario(client, plantName, y, m),
       });
       const rows = payload.rows || [];
@@ -15755,7 +15758,9 @@ async function loadIgfMonthWithExpenseSources(client, opts) {
   const priorYear = month === 1 ? year - 1 : year;
   const priorMonth = month === 1 ? 12 : month - 1;
   const prior = isProjection && (payload.rows || []).some(row => !find(current, row))
-    ? await igfDiarioGastosDesglose.listMonth(client, priorYear, priorMonth)
+    ? (opts.readOnly
+      ? (await igfDiarioGastosDesglose.listMonthReadOnly(client, priorYear, priorMonth) ?? [])
+      : await igfDiarioGastosDesglose.listMonth(client, priorYear, priorMonth))
     : [];
   payload.rows = (payload.rows || []).map((row) => {
     const present = find(current, row);
