@@ -1,5 +1,6 @@
 "use strict";
 const crypto = require("node:crypto");
+const {buildPublishedUnitProductivityQuery}=require("./lib/igf-provincia-productividad-cortes-privados");
 const PATH = "/api/reportes-provincia/v1/consulta";
 const PLANTS = Object.freeze({
   ACAPULCO: [1, "Acapulco", [1,11,12]], PUEBLA: [2,"Puebla",[2,14]],
@@ -36,6 +37,9 @@ const workshop = Object.freeze({
   SANLUIS:"san_luis", MORELOS:"morelos"
 });
 const F = Object.freeze({
+  productividad_pipas: {period:true,fullMonth:true,privateStore:true,
+    make:v=>buildPublishedUnitProductivityQuery(v.planta,v.from,v.to),
+    caveat:"Corte privado histórico por empresa y unidad; no es una consulta en vivo. Sin filas significa corte no publicado. Campos nulos: no conciliados, no son cero."},
   ventas_cliente: {period:true, make:v=>qText(`SELECT fecha, cliente_norm AS cliente, canal, subcanal, kg
     FROM arr.ventas_diarias_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
     ORDER BY fecha, cliente_norm, canal, subcanal`,dates(v))},
@@ -167,7 +171,8 @@ function build(body,key) {
   const f=F[reporte];
   if(f.period){const a=day(desde),b=day(hasta);if(!a||!b)return null;
     if(f.cutoff){if(hasta<desde.slice(0,7)+"-01"||+desde.slice(0,4)<2000)return null;}
-    else if(b<a||b-a>30*86400000||(f.month&&desde!==hasta))return null;}
+    else if(b<a||b-a>30*86400000||(f.month&&desde!==hasta))return null;
+    if(f.fullMonth&&(a.getUTCDate()!==1||a.getUTCMonth()!==b.getUTCMonth()||a.getUTCFullYear()!==b.getUTCFullYear()||new Date(+b+86400000).getUTCDate()!==1))return null;}
   else if(desde!==undefined||hasta!==undefined)return null;
   if(f.folio?(!Number.isSafeInteger(folio)||folio<1||folio>2147483647):folio!==undefined)return null;
   const [pid,code,alias]=PLANTS[planta];
@@ -177,10 +182,22 @@ function build(body,key) {
     const cursor=has(body,"cursor") ? cursorRead(body.cursor,key,scope,f.keyset) : null;
     const q=f.make({pid,code,ids:alias,from:desde,to:hasta,folio,planta,cursor});
     if(!f.keyset&&cursor!==null){q.text+=` OFFSET $${q.values.length+1}::int`;q.values.push(cursor);}
-    return {q,caveat:f.caveat,scope,cursor,keyset:f.keyset};
+    return {q,caveat:f.caveat,scope,cursor,keyset:f.keyset,privateStore:f.privateStore};
   }catch{return null;}
 }
 function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
+  // A separate, read-only credential is required. Never fall back to the operational pool.
+  let productivityPool;
+  function getProductivityPool(){
+    if(env.PROVINCIA_PRODUCTIVIDAD_ENABLED!=="1"||!env.PROVINCIA_PRODUCTIVIDAD_READ_DATABASE_URL) return null;
+    if(!productivityPool){
+      const {Pool}=require("pg");
+      productivityPool=new Pool({connectionString:env.PROVINCIA_PRODUCTIVIDAD_READ_DATABASE_URL,
+        application_name:"reportes_provincia_productividad",max:2,connectionTimeoutMillis:4000,idleTimeoutMillis:30000});
+      productivityPool.on("error",()=>{/* idle clients are removed by pg; no connection details logged */});
+    }
+    return productivityPool;
+  }
   app.post(PATH,async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(!allowed(req,env))return res.status(401).json({error:"Sin autorización."});
@@ -189,7 +206,9 @@ function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
     if(!spec)return res.status(400).json({error:"Reporte, planta o fecha fuera de alcance."});
     let client,tx=false;
     try{
-      client=await pool.connect();
+      const source=spec.privateStore?getProductivityPool():pool;
+      if(!source)return res.status(503).json({error:"Productividad privada aún no habilitada."});
+      client=await source.connect();
       await client.query("BEGIN READ ONLY");tx=true;
       await client.query("SET LOCAL statement_timeout='4500ms'");
       const rows=spec.compute
