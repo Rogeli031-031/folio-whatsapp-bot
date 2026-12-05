@@ -215,6 +215,25 @@ const pool = new Pool({
 // Disabled unless deliberately configured with the connector-only key.
 if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
   require("./reportes-provincia-reader").attachReader(app, pool, process.env, {
+    igf_forecast: async (client, pid, periodo, corte, scope) => {
+      if (!scope || !scope.ids.includes(pid)) throw new Error("Forecast fuera de alcance");
+      const year = Number(periodo.slice(0,4));
+      const month = Number(periodo.slice(5,7));
+      const payload = await buildIgfForecastPayload(client, year, month, {
+        upload_day: corte, version_as_of_corte: false, provinciaReadScope: scope,
+      });
+      return payload.rows.filter((row) => row.empresa === scope.empresa).map((row) => ({
+        empresa: row.empresa,
+        periodo: periodo.slice(0,7),
+        corte_ymd: corte,
+        estado: isIgfMesCerradoPorCorte(year, month, corte) ? "cerrado" : "abierto",
+        version: payload.version_number,
+        venta_ton: row.venta_ton, margen_kg: row.margen_kg, com_desc_kg: row.com_desc_kg,
+        gasto_kg: row.gasto_kg, impuesto_kg: row.impuesto_kg, hg_pct: row.hg_pct, hg_kg: row.hg_kg,
+        util_oper_kg: row.util_oper_kg, util_oper_importe: row.util_oper_importe,
+        resultado_final_kg: row.resultado_final_kg, resultado_final_importe: row.resultado_final_importe,
+      }));
+    },
     igf_diario_acumulado: async (client, pid, periodo, corte) => {
       const year = Number(periodo.slice(0,4));
       const month = Number(periodo.slice(5,7));
@@ -11756,12 +11775,14 @@ async function loadProyVentaDescByPlantForIgf(client, year, month, uploadDay) {
 async function resolveIgfGlobalVersion(client, year, month, opts = {}) {
   const uploadDay = opts && typeof opts.upload_day === "string" ? opts.upload_day.trim().slice(0, 10) : "";
   const versionAsOfCorte = Boolean(opts && opts.version_as_of_corte) && /^\d{4}-\d{2}-\d{2}$/.test(uploadDay);
-  try {
-    await client.query(
-      `ALTER TABLE igf.versions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-    );
-  } catch {
-    /* ignore */
+  if (!opts.readOnly) {
+    try {
+      await client.query(
+        `ALTER TABLE igf.versions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+      );
+    } catch {
+      /* ignore */
+    }
   }
   const ver = versionAsOfCorte
     ? await client.query(
@@ -11804,6 +11825,7 @@ async function resolveIgfGlobalVersion(client, year, month, opts = {}) {
 
 /** Construye payload IGF Forecast (misma lógica que GET /api/dashboard/igf-forecast). Para API y Excel. */
 async function buildIgfForecastPayload(client, year, month, opts = {}) {
+  const scope = opts.provinciaReadScope ?? null;
   const now = new Date();
   const isMesActual = year === now.getFullYear() && month === (now.getMonth() + 1);
   const uploadDayOverrideYmd = opts && typeof opts.upload_day === "string" ? opts.upload_day.trim().slice(0, 10) : null;
@@ -11816,6 +11838,7 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
   const resolvedVer = await resolveIgfGlobalVersion(client, year, month, {
     upload_day: uploadDayOverrideYmd,
     version_as_of_corte: versionAsOfCorte,
+    readOnly: Boolean(scope),
   });
   const versionId = resolvedVer && resolvedVer.id != null ? Number(resolvedVer.id) : null;
   if (versionId == null) {
@@ -11832,8 +11855,10 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
   }
     const versionNumber = resolvedVer.version_number;
     const r = await client.query(
-      `SELECT * FROM igf.compromiso_lines WHERE version_id = $1::int ORDER BY empresa`,
-      [versionId]
+      `SELECT * FROM igf.compromiso_lines
+         WHERE version_id = $1::int AND ($2::text IS NULL OR (empresa = $2::text AND is_active IS TRUE))
+         ORDER BY empresa`,
+      [versionId, scope?.empresa ?? null]
     );
     const toNum = (v) => (v == null || v === "" ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
     const allRows = (r.rows || []).map((row) => {
@@ -11872,20 +11897,29 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
       return match.length ? match.reduce((a, b) => (a.length >= b.length ? a : b)) : null;
     }
 
-    const rows = allRows.filter((row) => empresaEsProvincia(row.empresa)).map((row) => {
+    const resolveProjectionForReport = (map, key) => {
+      if (!scope) return dashboardArrForecast.resolveProyFromPlantMap(map, key);
+      const normalized = (x) => normalizeAccents(String(x || "").trim()).toLowerCase();
+      const exactKey = provinciaPlantCodes.find((x) => normalized(x) === normalized(key));
+      if (!exactKey) return null;
+      if (map.has(exactKey)) return map.get(exactKey);
+      const candidates = [...map].filter(([x]) => normalized(x) === normalized(exactKey));
+      return candidates.length === 1 ? candidates[0][1] : null;
+    };
+    const rows = allRows.filter((row) => scope ? row.empresa === scope.empresa : empresaEsProvincia(row.empresa)).map((row) => {
       let venta_ton = row.venta_ton;
       let com_desc_kg = row.com_desc_kg;
-      const best = bestPlantCodeForEmpresa(row.empresa);
+      const best = scope ? scope.code : bestPlantCodeForEmpresa(row.empresa);
       if (best != null) {
         if (isMesHistorico && ventaRealByPlant.size > 0) {
           const realWrap = new Map();
           for (const [k, v] of ventaRealByPlant.entries()) realWrap.set(k, { proy_venta_ton: v });
-          const real = dashboardArrForecast.resolveProyFromPlantMap(realWrap, best);
+          const real = resolveProjectionForReport(realWrap, best);
           if (real != null && Number.isFinite(Number(real.proy_venta_ton))) {
             venta_ton = Number(real.proy_venta_ton);
           }
         } else if (proyByPlant.size > 0) {
-          const proy = dashboardArrForecast.resolveProyFromPlantMap(proyByPlant, best);
+          const proy = resolveProjectionForReport(proyByPlant, best);
           if (proy != null && Number.isFinite(Number(proy.proy_venta_ton))) {
             venta_ton = Number(proy.proy_venta_ton);
             if (proy.proy_desc_kg != null && Number.isFinite(Number(proy.proy_desc_kg))) {
@@ -11898,7 +11932,12 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
     });
 
     const periodoStr = `${year}-${String(month).padStart(2, "0")}`;
-    const { resolvePlantaIdsForRow, plantaIds } = await loadIgfEmpresaPlantaResolver(client);
+    const resolver = await loadIgfEmpresaPlantaResolver(client);
+    const resolvePlantaIdsForRow = scope
+      ? (empresa) => resolver.resolvePlantaIdsForRow(empresa).filter(id => scope.ids.includes(Number(id)))
+      : resolver.resolvePlantaIdsForRow;
+    const plantaIds = scope ? resolvePlantaIdsForRow(scope.empresa) : resolver.plantaIds;
+    if (scope && rows.length && !plantaIds.length) throw new Error("Forecast sin correspondencia de planta");
     const nombresPresupuesto = ["E7", "E8", "E9", "E10", "E11", "E12", "E13", "E15", "Puebla", "PUEBLA", "Tehuacán", "Acapulco", "Querétaro", "San Luis P.", "San Luis", "Morelos"];
     let presupuestoByPlanta = new Map();
     let pres = await client.query(
@@ -11939,8 +11978,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = ANY($2::text[])
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, estAprobZp, plantaIds]
+        [periodoStr, estAprobZp, plantaIds, Boolean(scope)]
       );
       foliosAprobZpByPlanta = new Map((folAprob.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       const folCarro = await client.query(
@@ -11949,8 +11989,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = ANY($2::text[])
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, estCarro, plantaIds]
+        [periodoStr, estCarro, plantaIds, Boolean(scope)]
       );
       foliosCarroByPlanta = new Map((folCarro.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       const folDeposito = await client.query(
@@ -11959,8 +12000,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = $2
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, ESTADOS.PAGADO, plantaIds]
+        [periodoStr, ESTADOS.PAGADO, plantaIds, Boolean(scope)]
       );
       foliosDepositoByPlanta = new Map((folDeposito.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       const folCierre = await client.query(
@@ -11969,8 +12011,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = $2
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, ESTADOS.CERRADO, plantaIds]
+        [periodoStr, ESTADOS.CERRADO, plantaIds, Boolean(scope)]
       );
       foliosCierreByPlanta = new Map((folCierre.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       const folComprobaciones = await client.query(
@@ -11979,8 +12022,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = $2
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, ESTADOS.COMPROBACIONES, plantaIds]
+        [periodoStr, ESTADOS.COMPROBACIONES, plantaIds, Boolean(scope)]
       );
       foliosComprobacionesByPlanta = new Map((folComprobaciones.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       const folEvidencias = await client.query(
@@ -11989,8 +12033,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
                AND estatus = $2
                AND planta_id = ANY($3::int[])
                ${SQL_WHERE_IGF_EXCLUYE_FOLIOS_CATEGORIA}
+               AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
              GROUP BY planta_id`,
-        [periodoStr, ESTADOS.EVIDENCIAS, plantaIds]
+        [periodoStr, ESTADOS.EVIDENCIAS, plantaIds, Boolean(scope)]
       );
       foliosEvidenciasByPlanta = new Map((folEvidencias.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
 
@@ -12003,8 +12048,9 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
              AND planta_id = ANY($2::int[])
              AND UPPER(TRIM(categoria)) = 'INVERSIONES'
              AND (estatus IS NULL OR estatus <> $3)
+             AND (NOT $4::boolean OR solo_zp_ad IS DISTINCT FROM TRUE)
            GROUP BY planta_id`,
-          [periodoStr, plantaIds, ESTADOS.CANCELADO]
+          [periodoStr, plantaIds, ESTADOS.CANCELADO, Boolean(scope)]
         );
         foliosInversionesByPlanta = new Map((folInv.rows || []).map((r) => [Number(r.planta_id), Number(r.total) || 0]));
       }
