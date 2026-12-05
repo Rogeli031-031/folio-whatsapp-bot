@@ -181,6 +181,21 @@ function build(body,key) {
   }catch{return null;}
 }
 function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
+  if (env.PROVINCIA_REPORTS_PRIVATE_PDF_ENABLED === "1") {
+    const { mountPrivatePdf } = require("./lib/reportes-provincia-pdf-privado");
+    const { makePrivateObjectReader } = require("./lib/reportes-provincia-s3-privado");
+    const bucket = env.S3_BUCKET_NAME || env.S3_BUCKET;
+    let objectReader = null;
+    if (bucket && env.AWS_REGION && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+      const { S3Client } = require("@aws-sdk/client-s3");
+      objectReader = makePrivateObjectReader(new S3Client({
+        region:env.AWS_REGION,
+        credentials:{accessKeyId:env.AWS_ACCESS_KEY_ID,secretAccessKey:env.AWS_SECRET_ACCESS_KEY},
+        maxAttempts:1,
+      }), bucket);
+    }
+    mountPrivatePdf(app,pool,objectReader,env);
+  }
   app.post(PATH,async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(!allowed(req,env))return res.status(401).json({error:"Sin autorización."});
@@ -221,4 +236,9 @@ function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
     }finally{if(client)client.release();}
   });
 }
-module.exports={attachReader,build,allowed,PATH};
+function plantScope(planta) {
+  if (typeof planta!=="string" || !has(PLANTS,planta)) return null;
+  const [pid,,ids]=PLANTS[planta];
+  return {pid,ids:[...ids]};
+}
+module.exports={attachReader,build,allowed,plantScope,PATH};
