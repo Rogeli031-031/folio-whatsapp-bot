@@ -11897,6 +11897,15 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
       return match.length ? match.reduce((a, b) => (a.length >= b.length ? a : b)) : null;
     }
 
+    const resolveProjectionForReport = (map, key) => {
+      if (!scope) return dashboardArrForecast.resolveProyFromPlantMap(map, key);
+      const normalized = (x) => normalizeAccents(String(x || "").trim()).toLowerCase();
+      const exactKey = provinciaPlantCodes.find((x) => normalized(x) === normalized(key));
+      if (!exactKey) return null;
+      if (map.has(exactKey)) return map.get(exactKey);
+      const candidates = [...map].filter(([x]) => normalized(x) === normalized(exactKey));
+      return candidates.length === 1 ? candidates[0][1] : null;
+    };
     const rows = allRows.filter((row) => scope ? row.empresa === scope.empresa : empresaEsProvincia(row.empresa)).map((row) => {
       let venta_ton = row.venta_ton;
       let com_desc_kg = row.com_desc_kg;
@@ -11905,12 +11914,12 @@ async function buildIgfForecastPayload(client, year, month, opts = {}) {
         if (isMesHistorico && ventaRealByPlant.size > 0) {
           const realWrap = new Map();
           for (const [k, v] of ventaRealByPlant.entries()) realWrap.set(k, { proy_venta_ton: v });
-          const real = dashboardArrForecast.resolveProyFromPlantMap(realWrap, best);
+          const real = resolveProjectionForReport(realWrap, best);
           if (real != null && Number.isFinite(Number(real.proy_venta_ton))) {
             venta_ton = Number(real.proy_venta_ton);
           }
         } else if (proyByPlant.size > 0) {
-          const proy = dashboardArrForecast.resolveProyFromPlantMap(proyByPlant, best);
+          const proy = resolveProjectionForReport(proyByPlant, best);
           if (proy != null && Number.isFinite(Number(proy.proy_venta_ton))) {
             venta_ton = Number(proy.proy_venta_ton);
             if (proy.proy_desc_kg != null && Number.isFinite(Number(proy.proy_desc_kg))) {
