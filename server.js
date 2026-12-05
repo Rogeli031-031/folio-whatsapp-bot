@@ -214,7 +214,35 @@ const pool = new Pool({
 
 // Disabled unless deliberately configured with the connector-only key.
 if (process.env.PROVINCIA_REPORTS_BRIDGE_KEY) {
-  require("./reportes-provincia-reader").attachReader(app, pool);
+  require("./reportes-provincia-reader").attachReader(app, pool, process.env, {
+    igf_diario_acumulado: async (client, pid, corte) => {
+      const year = Number(corte.slice(0,4));
+      const month = Number(corte.slice(5,7));
+      const listed = await dashboardArrForecast.listIgfDiarioProvinciaPlants(client, year, month);
+      const plants = listed.filter((plant) => Number(plant && plant.plantaId) === pid);
+      if (plants.length !== 1) return [];
+      const projection = await dashboardArrForecast.buildPronosticoProjectionContext(client, year, month, corte);
+      const expenseRows = igfDiarioGastosDesglose.usesDetailedExpenseLayout(year, month)
+        ? await igfDiarioGastosDesglose.listMonth(client, year, month) : [];
+      const payload = await loadIgfMonthWithExpenseSources(client, {
+        plants, year, month, uploadDay: corte, corteYmd: corte, versionAsOfCorte: false, projection, expenseRows,
+        loadPrecio: (plantName, y, m) => dashboardArrForecast.loadPrecioDiario(client, plantName, y, m),
+      });
+      const rows = payload.rows || [];
+      if (rows.length > 1 || (rows[0] && rows[0].canon !== plants[0].canon)) throw new Error("IGF fuera de alcance");
+      return rows.map((row) => ({
+        empresa: row.empresa, corte_ymd: payload.corte_ymd,
+        margen: row.margen, hg: row.hg, financials: row.financials ?? null,
+        expense_reference: row.expense_reference ?? null,
+        hg_reference: row.hg_reference ?? null,
+        missing: row.missing, missing_components: row.missing_components,
+      }));
+    },
+    seh_cumplimiento: async (client, pid) => {
+      const p = await loadSehCumplimientoReadOnly(client, [pid], pid);
+      return Object.values(p.ambitos).map((row) => ({...row, regulacion_catalog_total: p.regulacion_catalog_total}));
+    },
+  });
 }
 
 const eksRuntime = directorIaEks.createEksRuntime({
@@ -7609,22 +7637,8 @@ async function resolveSehPlantasForCumplimiento(client, req, plantaIdOpt) {
   return ids;
 }
 
-/** GET /api/seh/cumplimiento?planta_id= (opcional) */
-app.get("/api/seh/cumplimiento", dashboardAuthMiddleware, async (req, res) => {
-  const plantaIdOpt =
-    req.query.planta_id != null && String(req.query.planta_id).trim() !== ""
-      ? parseInt(String(req.query.planta_id), 10)
-      : null;
-  if (plantaIdOpt != null && !Number.isFinite(plantaIdOpt)) {
-    return res.status(400).json({ error: "planta_id inválido" });
-  }
-  const client = await pool.connect();
-  try {
-    await sehCarpetasLegales.ensureSehCarpetasLegalesTables(client);
-    const plantaIds = await resolveSehPlantasForCumplimiento(client, req, plantaIdOpt);
-    if (plantaIds == null) {
-      return res.status(403).json({ error: "Sin permiso para esta planta" });
-    }
+// Common Dashboard and provincia report calculation. No table creation or mutations.
+async function loadSehCumplimientoReadOnly(client, plantaIds, plantaIdOpt) {
     const today = sehCarpetasLegales.todayYmdMexico();
     const amb = {
       planta: { total: 0, complying: 0 },
@@ -7660,8 +7674,8 @@ app.get("/api/seh/cumplimiento", dashboardAuthMiddleware, async (req, res) => {
         pct: t > 0 ? Math.round((100 * c) / t) : 0,
       };
     };
-    res.json({
-      planta_id: plantaIdOpt != null && Number.isFinite(plantaIdOpt) ? plantaIdOpt : null,
+    return {
+      planta_id: plantaIdOpt,
       plantas_count: plantaIds.length,
       regulacion_catalog_total: sehCarpetasLegales.CATALOG_TOTAL,
       ambitos: {
@@ -7669,7 +7683,26 @@ app.get("/api/seh/cumplimiento", dashboardAuthMiddleware, async (req, res) => {
         estacion: build("estacion"),
         autotanque: build("autotanque"),
       },
-    });
+    };
+}
+
+/** GET /api/seh/cumplimiento?planta_id= (opcional) */
+app.get("/api/seh/cumplimiento", dashboardAuthMiddleware, async (req, res) => {
+  const plantaIdOpt =
+    req.query.planta_id != null && String(req.query.planta_id).trim() !== ""
+      ? parseInt(String(req.query.planta_id), 10)
+      : null;
+  if (plantaIdOpt != null && !Number.isFinite(plantaIdOpt)) {
+    return res.status(400).json({ error: "planta_id inválido" });
+  }
+  const client = await pool.connect();
+  try {
+    await sehCarpetasLegales.ensureSehCarpetasLegalesTables(client);
+    const plantaIds = await resolveSehPlantasForCumplimiento(client, req, plantaIdOpt);
+    if (plantaIds == null) {
+      return res.status(403).json({ error: "Sin permiso para esta planta" });
+    }
+    res.json(await loadSehCumplimientoReadOnly(client, plantaIds, plantaIdOpt));
   } catch (e) {
     console.error("[SEH cumplimiento]", e);
     res.status(500).json({ error: e.message });
