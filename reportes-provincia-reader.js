@@ -113,6 +113,7 @@ const F = Object.freeze({
   acciones: {make:v=>qText(`SELECT tema,title,due_date,closed,updated_at
     FROM arr.action_register_items WHERE planta_id=ANY($1::int[])
     ORDER BY updated_at DESC,id DESC`,[v.ids])},
+  igf_forecast: {compute:true,period:true,cutoff:true,caveat:"Cálculo IGF por planta. Excluye folios reservados, por lo que puede diferir de una vista administrativa."},
   igf_diario_acumulado: {compute:true,period:true,cutoff:true,caveat:"Mismo cálculo del Dashboard. Desde identifica el mes y hasta la fecha de corte; un corte en el mismo mes puede incluir proyección."},
   igf_registrado: {period:true,month:true,make:v=>publishedIgf(v,"igf","compromiso_lines"),
     caveat:"Versión de origen filtrada por empresa oficial. No equivale al Diario Acumulado ni al Forecast calculado."},
@@ -170,7 +171,7 @@ function build(body,key) {
   else if(desde!==undefined||hasta!==undefined)return null;
   if(f.folio?(!Number.isSafeInteger(folio)||folio<1||folio>2147483647):folio!==undefined)return null;
   const [pid,code,alias]=PLANTS[planta];
-  if(f.compute) return has(body,"cursor") ? null : {compute:reporte,pid,from:desde,to:hasta,caveat:f.caveat};
+  if(f.compute) return has(body,"cursor") ? null : {compute:reporte,pid,from:desde,to:hasta,caveat:f.caveat,scope:{empresa:IGF_LABEL[planta],code,ids:alias}};
   try {
     const scope=JSON.stringify([reporte,planta,desde??null,hasta??null,folio??null]);
     const cursor=has(body,"cursor") ? cursorRead(body.cursor,key,scope,f.keyset) : null;
@@ -192,7 +193,7 @@ function attachReader(app,pool,env=process.env,computed=Object.freeze({})){
       await client.query("BEGIN READ ONLY");tx=true;
       await client.query("SET LOCAL statement_timeout='4500ms'");
       const rows=spec.compute
-        ? await (has(computed,spec.compute) ? computed[spec.compute](client,spec.pid,spec.from,spec.to) : Promise.reject(new Error("Reporte no configurado")))
+        ? await (has(computed,spec.compute) ? computed[spec.compute](client,spec.pid,spec.from,spec.to,spec.scope) : Promise.reject(new Error("Reporte no configurado")))
         : (await client.query(spec.q)).rows;
       await client.query("ROLLBACK");tx=false;
       const out={planta:req.body.planta,reporte:req.body.reporte,consultado_utc:new Date().toISOString(),filas:[],truncado:false};
