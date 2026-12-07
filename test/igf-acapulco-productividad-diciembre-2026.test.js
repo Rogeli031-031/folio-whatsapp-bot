@@ -35,3 +35,44 @@ test('December download keeps financial tabs and merges stations, without foreca
  assert.equal(stations.filter(x=>x==='BOULEVARD').length,1);
  assert(!stations.includes('ZAPATA 2'));
 });
+
+test('December folios honor the existing permission and keep repair, history, validation and towing separate',async()=>{
+ const codes=['F-202610-999','F-202611-998','F-202612-997','F-202610-996','F-202611-995','F-202609-994','F-202612-993','F-202610-992','F-202610-991'];
+ const folios=[
+  [0,'AT-12','E9','Media reparación de motor','2026-10-29'],
+  [1,'AT-20','E9','Ligas de tapa de distribución','2026-11-23'],
+  [2,'AT-24','E9','Monoblock','2026-12-03'],
+  [3,'AT-24','E9','Monoblock','2026-10-29'],
+  [4,'AT-36','E9','Servicio de grúa','2026-11-26'],
+  [5,'AT-33','E9','Cabeza de motor','2026-09-11'],
+  [6,'AT-24','E9','Monoblock','2026-12-07'], // After cutoff.
+  [7,'AT-12','ACAPULCO','Media reparación de motor','2026-10-29'], // Not the verified company.
+  [8,'AT-12','E9','Llantas','2026-10-29'], // Not the verified type.
+ ].map(([i,unidad,clave,concepto,fecha])=>({folio_codigo:codes[i],unidad,clave,concepto,fecha,importe:'1234.50',estatus:'PENDIENTE_APROB_ZP'}));
+ for(const allowed of [false,true]){
+  const w=new ExcelJS.Workbook();w.addWorksheet('IGF ORIGINAL').getCell('A1').value=4;
+  let queries=0;
+  await appendAcapulcoIgfProductivity(w,{query:async(sql)=>{
+   if(!sql.includes('public.folios'))return {rows:[{legacy_keys:1,unmatched_keys:0,observed_days:6,rows:[at('004',1,6210)]}]};
+   assert(allowed);queries++;
+   assert.match(sql,/NOT COALESCE\(f.solo_zp_ad,false\)/);assert.match(sql,/NOT COALESCE\(f.override_planta,false\)/);
+   return {rows:folios};
+  }},{plant:'Acapulco',year:2026,month:12,isIgfDiario:true,uploadDay:day(7),now:new Date(day(7)+'T20:00Z'),showWorkshopFolios:allowed});
+  assert.equal(queries,Number(allowed));
+  const z=new ExcelJS.Workbook();await z.xlsx.load(await w.xlsx.writeBuffer());
+  const c=z.getWorksheet('PIPAS TIPO C'),cols={};c.getRow(11).eachCell((x,col)=>{cols[x.text]=col;});
+  const cell=(eco,row)=>c.getCell(row,cols[eco]).text;
+  const p=z.getWorksheet('PIPAS RESUMEN');
+  assert.equal(p.getCell('H39').result,11500);
+  assert.equal(z.worksheets[8].getCell('A1').value,4);
+  if(!allowed){assert(c.getRow(4).hidden);assert(!cell('AT-012',4).includes(codes[0]));continue;}
+  assert.equal(c.getRow(4).hidden,false);
+  assert(cell('AT-012',4).includes(codes[0]));assert(!cell('AT-012',4).includes(codes[7])&&!cell('AT-012',4).includes(codes[8]));
+  assert(cell('AT-020',6).includes('Pend. aprobación ZP'));
+  assert(cell('AT-024',4).includes(codes[2])&&!cell('AT-024',4).includes(codes[6]));assert(cell('AT-024',9).includes('Histórico: '+codes[3]));
+  assert(!cell('AT-036',4).includes(codes[4]));assert(cell('AT-036',9).includes('Grúa: '+codes[4]));
+  assert(!cell('AT-033',4).includes(codes[5]));assert(cell('AT-033',9).includes('Por validar: '+codes[5]));
+  assert.equal(cell('AT-016',4),'Trámite de placas');
+  assert.equal(c.getCell(19,cols['AT-036']).value,null);
+ }
+});
