@@ -1,38 +1,43 @@
-task_id: IGF-TALLER-PUEBLA-SAN-LUIS
-status: DONE_PENDING_REVIEW
-authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-11-30T11:40:46-06:00"
-human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-11-30"
-
-objective: "Aceptar el Excel original de Puebla E7 y habilitar la carga diaria de taller de San Luis Potosí E13 en IGF Diario acumulado, con historial separado y carga exclusiva de Luis y Diana."
-
+# Propuesta para autorización en Git. No es una autorización.
+# Repositorio: Rogeli031-031/folio-whatsapp-bot
+# Rama de implementación propuesta: feat/gasto-presupuesto-real
+task_id: "DASHBOARD-GASTO-PRESUPUESTO-REAL"
+status: DRAFT
+authorized_by: ""
+authorized_at: ""
+human_authorization: ""
+objective: "Implementar y probar fuera de producción el módulo Gastos y Presupuesto, accesible desde el botón Gasto Presupuesto Real junto a Compras, con importación mensual y revisiones conservadas."
 in_scope:
-  - docs/dev-loop/CURRENT_TASK.md
-  - lib/igf-puebla-taller-xlsx.js
-  - lib/igf-puebla-taller-upload.js
-  - lib/igf-san-luis-taller-xlsx.js
-  - lib/igf-san-luis-taller-upload.js
-  - frontend-dashboard/components/IgfForecastClient.tsx
-  - frontend-dashboard/components/IgfDiarioTallerUpload.tsx
-  - frontend-dashboard/lib/api.ts
-  - server.js
-  - sql/20261130_igf_taller_diario_san_luis.sql
-  - test/igf-puebla-taller-xlsx.test.js
-  - test/igf-puebla-taller-upload.test.js
-  - test/igf-san-luis-taller-xlsx.test.js
-  - test/igf-san-luis-taller-upload.test.js
-  - docs/dev-loop/reports/IGF-TALLER-PUEBLA-SAN-LUIS.md
+  - "docs/dev-loop/CURRENT_TASK.md"
+  - "frontend-dashboard/components/IgfForecastClient.tsx"
+  - "frontend-dashboard/app/gasto-presupuesto-real/page.tsx"
+  - "frontend-dashboard/components/GastoPresupuestoRealClient.tsx"
+  - "frontend-dashboard/lib/gasto-presupuesto-real.ts"
+  - "frontend-dashboard/lib/api.ts"
+  - "lib/gasto-presupuesto-real.js"
+  - "server.js"
+  - "sql/20261208_gasto_presupuesto_real.sql"
+  - "test/gasto-presupuesto-real.test.js"
+  - "docs/dev-loop/reports/DASHBOARD-GASTO-PRESUPUESTO-REAL.md"
 out_of_scope:
-  - "Morelos, otras plantas, folios, ventas, exportación y permisos existentes."
+  - "Cambiar IGF, el flujo Subir Presupuesto actual, ARR, Compras, los contratos de Director IA o el pipeline IES."
+  - "Modificar permisos existentes, credenciales, infraestructura o configuración de producción."
+  - "Aplicar el SQL o publicar datos, servicios o código en producción."
 contracts_in_force:
-  - docs/director-ia/DIRECTOR_IA_CONSTITUTION.md
-  - docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md
+  - "docs/director-ia/DIRECTOR_IA_CONSTITUTION.md"
+  - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
+  - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
 allowed_actions:
-  - "Implementar y probar fuera de producción en feat/igf-taller-puebla-san-luis, preparar migración E13 y abrir un PR en borrador."
-  - "Puebla: admitir REG. vacío como dato opcional si la fila es válida, conservar validaciones y los dos trabajos T-16. Validar 9 renglones y 8 unidades con el original del 30/11/2026, sin recargar ese corte en producción."
-  - "San Luis: botón y vista previa E13 solo para Luis y Diana, historial propio, conservar 11 registros (4 pipas y 7 cilindreras) del archivo original del 30/11/2026; no importar el padrón ni inferir salidas de taller."
-  - "Verificar que repetir un archivo idéntico no duplique su revisión y que la vista previa no guarde datos."
+  - "Implementar y probar fuera de producción en feat/gasto-presupuesto-real. Preparar migración aditiva para revisión, sin aplicarla en producción. Hacer commit solo en la rama y abrir PR en borrador."
+  - "Añadir la página responsiva junto a Compras. Acapulco como primer corte, con E9/E10 separados y consolidado sin duplicados. Reusar controles del servidor para identidad y alcance de planta, sin ampliar permisos."
+  - "Presentar filtros de empresa, mes, corte y revisión; gráficas mensuales y por variación; tablas por rubro, canal y punto de venta cuando haya datos. Mostrar Gastos Planta, Corporativo ZC-ZP y STAFF CD JUÁREZ separados; pasivos fuera del gasto."
+  - "Implementar vista previa sin escritura: verificar empresa, mes, serie, fecha de vigencia, cobertura, partidas, montos, duplicados y diferencia contra la revisión previa."
+  - "Probar sello de fecha y autor, historial inmutable, misma carga idempotente, revisión vigente a la fecha de corte, sincronización de cambios concurrentes, rechazo de otras plantas y exportación con revisión identificada."
+  - "El gasto ejercido parcial, si se documenta, se etiqueta como parcial. Mostrar resultado financiero FINAL únicamente desde evidencia admitida por Finanzas, con permiso y procedencia, sin promover desde presupuesto, Folios o una carga operativa. Si falta dato, no inferir cero."
+  - "Validar v1 para un corte anterior a la vigencia de v2, v2 desde su vigencia y caso mixto de pipa sin duplicar ventas, traspasos ni tarifa interna en el consolidado."
 forbidden_actions:
-  - "Aplicar SQL, conceder acceso en producción, cargar datos productivos, subir originales a GitHub, fusionar o desplegar."
+  - "Escribir o modificar la autorización humana, aprobar gates, hacer push a main, fusionar, desplegar o ejecutar DDL/DML de producción."
+  - "Cargar originales privados, nómina nominal, datos reales de prueba, secretos, tokens o credenciales en GitHub."
+  - "Dar valores reales sin fuente, presentar un corte parcial como cierre, ocultar diferencias o extrapolar costos por punto donde falte respaldo."
 max_attempts: 1
-result_report_path: docs/dev-loop/reports/IGF-TALLER-PUEBLA-SAN-LUIS.md
+result_report_path: "docs/dev-loop/reports/DASHBOARD-GASTO-PRESUPUESTO-REAL.md"
