@@ -1,10 +1,10 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeRevision, selectAtCut, operatingTotal } = require("../lib/gasto-presupuesto-real");
+const { normalizeRevision, selectAtCut, operatingTotal, monthComparison } = require("../lib/gasto-presupuesto-real");
 
-const line = { key: "demo-01", bucket: "GASTOS_PLANTA", concept: "Concepto de prueba", amount: "100.00", source: "Fuente de prueba" };
-const revision = { company: "EJEMPLO", month: "2026-12", effective: "2026-12-01", lines: [line] };
+const line = { key: "demo-01", bucket: "GASTOS_PLANTA", category: "Nómina", concept: "Concepto de prueba", amount: "100.00", source: "Fuente de prueba" };
+const revision = { company: "EJEMPLO", month: "2026-12", effective: "2026-12-01", series: "SOLICITADO", coverage: "ORDINARIO", state: "ABIERTO", lines: [line] };
 
 test("only the version effective at the cutoff is selected", () => {
   const versions = [{ version: 2, effective: "2026-12-15" }, { version: 1, effective: "2026-12-01" }];
@@ -29,12 +29,33 @@ test("duplicate keys, invalid dates, unknown classifications and unsupported poi
   assert.throws(() => normalizeRevision({ ...revision, lines: [{ ...line, bucket: "PUNTO_DE_VENTA", channel: "CASA" }] }), /Campo/);
 });
 
-test("liabilities do not contribute to operating totals", () => {
-  const { lines } = normalizeRevision({ ...revision, lines: [line,
-    { ...line, key: "demo-02", bucket: "PASIVO", originMonth: "2026-11", amount: "15.15" }] });
+test("budgets reject liability rows and preserve documented zero", () => {
+  assert.throws(() => normalizeRevision({ ...revision, lines: [{ ...line, bucket: "PASIVO" }] }), /Grupo/);
+  const { lines } = normalizeRevision({ ...revision, lines: [line, { ...line, bucket: "SIN_ASIGNAR", key: "demo-02", amount: "0.00" }] });
   assert.equal(operatingTotal(lines), "10000");
+  assert.equal(lines[1].amountCents, "0");
 });
 
+test("explicit series, scope and state distinguish otherwise identical snapshots", () => {
+  assert.throws(() => normalizeRevision({ ...revision, series: undefined }), /Serie/);
+  assert.throws(() => normalizeRevision({ ...revision, coverage: undefined }), /Alcance/);
+  assert.throws(() => normalizeRevision({ ...revision, state: "EJERCIDO" }), /Estado/);
+  assert.notEqual(normalizeRevision(revision).contentHash, normalizeRevision({ ...revision, series: "REFERENCIA_AJUSTADA" }).contentHash);
+});
+
+test("month change shows missing categories as unknown, and never forges percentage from zero", () => {
+  const a = { totalCents: "250", lines: [{ category: "Nómina", amountCents: "200" }, { category: "Taller", amountCents: "50" }] };
+  const b = { totalCents: "100", lines: [{ category: "Nómina", amountCents: "100" }, { category: "Rentas", amountCents: "0" }] };
+  const m = monthComparison(a,b,"2026-11");
+  assert.equal(m.deltaCents, "150");
+  assert.equal(m.deltaPct, 150);
+  assert.deepEqual(m.categories,[
+    {category:"Nómina", before:"100",after:"200",deltaCents:"100",deltaPct:100},
+    {category:"Rentas", before:"0",after:null,deltaCents:null,deltaPct:null},
+    {category:"Taller", before:null,after:"50",deltaCents:null,deltaPct:null},
+  ]);
+  assert.equal(monthComparison(a,null,"2026-11"),null);
+});
 const { moduleAccess } = require("../lib/gasto-presupuesto-real");
 const policy = {
   companyPlantIds: new Map([["DEMO_A", 45], ["DEMO_B", 46], ["DEMO_A_2", 45]]),
@@ -68,7 +89,7 @@ test("a direct grant is limited to the official catalog and does not confer admi
 });
 
 const { registerRoutes } = require("../lib/gasto-presupuesto-real");
-function appHarness(companyScope) {
+function appHarness(companyScope, debt = "balance") {
   const routes = new Map();
   const app = Object.fromEntries(["get", "put", "post"].map((method) => [method, (url, _auth, handler) => routes.set(method + " " + url, handler)]));
   const policy = { companyPlantIds: { E7: 1, E8: 2, E9: 3, E10: 4, E12: 5, E13: 6, E15: 7 }, admins: [], regionalReaders: [] };
@@ -77,9 +98,20 @@ function appHarness(companyScope) {
     history.push({ sql, bind });
     if (sql.includes("FROM public.usuarios")) return { rows: [{ id: 500, active: true, plantId: companyScope, role: "GG" }] };
     if (sql.includes("FROM public.gpr_reader_grant")) return { rows: [] };
-    if (sql.includes("FROM public.gpr_revision WHERE")) return { rows: [{ id: "33", version: 1, effective: "2026-12-01", source: "prueba.xlsx" }] };
+    if (sql.includes("FROM public.gpr_revision WHERE")) {
+      if (bind[1] === "2026-11-01") {
+        return { rows: [{ id: bind[3] === "SOLICITADO" ? "32" : "34", version: 1, effective: "2026-11-01" }] };
+      }
+      return { rows: [{ id: "33", version: 1, effective: "2026-12-01", source: "prueba.xlsx", state: "ABIERTO" }] };
+    }
     if (sql.includes("FROM public.gpr_revision_line")) return { rows: [
-      { key: "p", bucket: "GASTOS_PLANTA", amountCents: "50" }, { key: "l", bucket: "PASIVO", amountCents: "20" },
+      { key: "p", category: "Nómina", bucket: "GASTOS_PLANTA", amountCents: {32:"40", 33:"50", 34:"75"}[bind[0]] },
+    ] };
+    if (sql.includes("FROM public.gpr_liability_cut")) return { rows: debt === "missing" ? [] : [
+      { id: "55", cut:"2026-11-30", version:1, source:"Acta de prueba", zero:debt === "zero" },
+    ] };
+    if (sql.includes("FROM public.gpr_liability_line")) return { rows: debt === "zero" ? [] : [
+      { key:"l", originMonth:null, payable:"PAGABLE", amountCents:"20" },
     ] };
     throw new Error("Unexpected database access");
   } };
@@ -108,8 +140,28 @@ test("an approved single-company report exports separate budget and liability sh
   const { call, sheets } = appHarness(2);
   const query = { company: "E8", month: "2026-12", cut: "2026-12-12" };
   assert.equal((await call("get", "/report", query)).value.totalCents, "50");
-  assert.equal((await call("get", "/export", query)).value.filename, "gasto-presupuesto-E8-2026-12-v1.xlsx");
-  assert.deepEqual(sheets.map(([name]) => name), ["Corte", "Presupuesto", "Pasivos"]);
+  assert.equal((await call("get", "/export", query)).value.filename, "gasto-presupuesto-E8-2026-12-solicitado-ordinario-v1.xlsx");
+  assert.deepEqual(sheets.map(([name]) => name), ["Corte", "Presupuesto", "Pasivos", "Variacion mensual"]);
   assert.equal(sheets[1][1][1][4], 0.5);
-  assert.equal(sheets[2][1][1][4], 0.2);
+  assert.equal(sheets[2][1][4][4], 0.2);
+});
+
+
+test("month comparison uses the same series and scope, and never substitutes the prior same-month revision", async () => {
+  const { call, history } = appHarness(2);
+  const args = { company:"E8", month:"2026-12", cut:"2026-12-12", series:"SOLICITADO", coverage:"ORDINARIO" };
+  const { value } = await call("get","/report",args);
+  assert.equal(value.monthly.deltaCents, "10");
+  assert.equal(value.varianceCents, null);
+  assert.equal(value.liabilities.cut, "2026-11-30");
+  assert.equal(value.liabilities.lines[0].originMonth, null);
+  assert.deepEqual(history.filter((h) => h.sql.includes("FROM public.gpr_revision WHERE")).map((h) => h.bind.slice(3)),
+    [["SOLICITADO","ORDINARIO"],["SOLICITADO","ORDINARIO"]]);
+  assert.equal((await call("get","/report",{...args,series:"REFERENCIA_AJUSTADA"})).value.monthly.deltaCents,"-25");
+});
+
+test("certified zero liabilities are not missing, and do not depend on the budget series", async () => {
+  const q = { company:"E8", month:"2026-12", cut:"2026-12-12", series:"AUTORIZADO" };
+  assert.equal((await appHarness(2,"zero").call("get","/report",q)).value.liabilities.totalCents,"0");
+  assert.equal((await appHarness(2,"missing").call("get","/report",q)).value.liabilities,null);
 });
