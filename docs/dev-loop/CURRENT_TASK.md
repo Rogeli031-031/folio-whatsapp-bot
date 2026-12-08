@@ -1,4 +1,3 @@
-# Propuesta para autorización en Git. No es una autorización.
 # Repositorio: Rogeli031-031/folio-whatsapp-bot
 # Rama de implementación propuesta: feat/gasto-presupuesto-real
 task_id: "DASHBOARD-GASTO-PRESUPUESTO-REAL"
@@ -11,6 +10,7 @@ objective: "Implementar y probar fuera de producción el módulo Gastos y Presup
 in_scope:
   - "docs/dev-loop/CURRENT_TASK.md"
   - "frontend-dashboard/components/IgfForecastClient.tsx"
+  - "frontend-dashboard/components/UsuariosAdminModal.tsx"
   - "frontend-dashboard/app/gasto-presupuesto-real/page.tsx"
   - "frontend-dashboard/components/GastoPresupuestoRealClient.tsx"
   - "frontend-dashboard/lib/gasto-presupuesto-real.ts"
@@ -29,8 +29,9 @@ contracts_in_force:
   - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
   - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
 allowed_actions:
+  - "Agregar en Usuarios una sección exclusiva de Gasto Presupuesto Real. Luis y Diana pueden otorgar o revocar acceso de lectura y elegir las plantas autorizadas por usuario, sin acceso a la administración general. Luis, Diana, Gabriel González y Alejandro Ruiz pueden consultar todas las plantas de Provincia; Gabriel y Alejandro no administran accesos. Cada GG ve solo su planta asignada. Otros usuarios no tienen acceso salvo asignación expresa. Verificar identidad y permisos en el servidor para consultas, detalles y descargas, y registrar quién otorgó o revocó cada acceso. Dar acceso de lectura no habilita cargas de revisión. No aplicar permisos ni publicar en producción."
   - "Implementar y probar fuera de producción en feat/gasto-presupuesto-real. Preparar migración aditiva para revisión, sin aplicarla en producción. Hacer commit solo en la rama y abrir PR en borrador."
-  - "Añadir la página responsiva junto a Compras. Acapulco como primer corte, con E9/E10 separados y consolidado sin duplicados. Reusar controles del servidor para identidad y alcance de planta, sin ampliar permisos."
+  - "Añadir la página responsiva junto a Compras. Acapulco como primer corte, con E9/E10 separados y consolidado sin duplicados. Reusar la identidad y el alcance de planta del servidor sin ampliar permisos de otros módulos."
   - "Presentar filtros de empresa, mes, corte y revisión; gráficas mensuales y por variación; tablas por rubro, canal y punto de venta cuando haya datos. Mostrar Gastos Planta, Corporativo ZC-ZP y STAFF CD JUÁREZ separados; pasivos fuera del gasto."
   - "Implementar vista previa sin escritura: verificar empresa, mes, serie, fecha de vigencia, cobertura, partidas, montos, duplicados y diferencia contra la revisión previa."
   - "Probar sello de fecha y autor, historial inmutable, misma carga idempotente, revisión vigente a la fecha de corte, sincronización de cambios concurrentes, rechazo de otras plantas y exportación con revisión identificada."
