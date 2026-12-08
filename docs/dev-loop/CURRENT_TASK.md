@@ -2,10 +2,11 @@
 # Repositorio: Rogeli031-031/folio-whatsapp-bot
 # Rama de implementación propuesta: feat/gasto-presupuesto-real
 task_id: "DASHBOARD-GASTO-PRESUPUESTO-REAL"
-status: DRAFT
-authorized_by: ""
-authorized_at: ""
-human_authorization: ""
+status: “authorized”
+authorized_by: "HUMAN_APPROVER"
+authorized_at: "2026-12-07T19:18:36-06:00"
+human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-07"
+
 objective: "Implementar y probar fuera de producción el módulo Gastos y Presupuesto, accesible desde el botón Gasto Presupuesto Real junto a Compras, con importación mensual y revisiones conservadas."
 in_scope:
   - "docs/dev-loop/CURRENT_TASK.md"
