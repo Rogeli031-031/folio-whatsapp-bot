@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { type Company, GPR_ENDPOINT, fetchGprAccess } from "@/lib/gasto-presupuesto-real";
 import {
   unlockUsuariosAdmin,
   fetchUsuariosAdminMeta,
@@ -309,6 +311,7 @@ export function UsuariosAdminModal({ open, token, onClose }: Props) {
           </div>
         </div>
 
+        <GprAccessSection token={token} />
         {!unlocked ? (
           <div className="p-6">
             <p className="mb-3 text-sm text-slate-300">
@@ -603,4 +606,85 @@ export function UsuariosAdminModal({ open, token, onClose }: Props) {
       </div>
     </div>
   );
+}
+
+type ModuleUser = { id: number; name: string | null; fixed: boolean; grants: string[] };
+
+export function GprAccessSection({ token }: { token: string }) {
+  const [enabled, setEnabled] = useState(false);
+  const [search, setSearch] = useState("");
+  const [users, setUsers] = useState<ModuleUser[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [selection, setSelection] = useState<ModuleUser | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setEnabled(false);
+    setSelection(null); setUsers([]); setCompanies([]); setFeedback("");
+    if (!token) return;
+    const controller = new AbortController();
+    fetchGprAccess(token, controller.signal).then((access) => {
+      if (!controller.signal.aborted) setEnabled(access.manage);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [token]);
+
+  async function findUser() {
+    const filter = search.trim();
+    if (filter.length < 2) { setFeedback("Escribe al menos dos caracteres del nombre."); return; }
+    setBusy(true); setFeedback(""); setSelection(null);
+    try {
+      const result = await apiFetch<{ users: ModuleUser[]; companies: Company[] }>(GPR_ENDPOINT + "/users", {
+        token, cache: "no-store", params: { filter },
+      });
+      setUsers(result.users); setCompanies(result.companies);
+      if (!result.users.length) setFeedback("No se encontraron usuarios activos.");
+    } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudo buscar."); }
+    finally { setBusy(false); }
+  }
+
+  async function save() {
+    if (!selection || selection.fixed) return;
+    setBusy(true); setFeedback("");
+    try {
+      const result = await apiFetch<{ companies: string[] }>(GPR_ENDPOINT + "/users/" + selection.id, {
+        method: "PUT", token, cache: "no-store", body: JSON.stringify({ companies: checked }),
+      });
+      setUsers((prev) => prev.map((u) => u.id === selection.id ? { ...u, grants: result.companies } : u));
+      setFeedback("Se guardaron los accesos de este módulo.");
+    } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudieron guardar los accesos."); }
+    finally { setBusy(false); }
+  }
+
+  if (!enabled) return null;
+  return <section className="m-4 rounded-lg border border-cyan-800 bg-slate-900 p-3 text-slate-100">
+    <h3 className="font-semibold">Acceso a Gasto Presupuesto Real</h3>
+    <p className="text-sm text-slate-400">Solo cambia el acceso de lectura de este módulo.</p>
+    <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void findUser(); }}>
+      <input aria-label="Nombre del usuario" className="rounded border border-slate-600 bg-slate-950 p-2" value={search}
+        onChange={(e) => setSearch(e.target.value)} placeholder="Nombre del usuario" disabled={busy} />
+      <button type="submit" className="rounded border border-cyan-600 px-3 py-2" disabled={busy}>Buscar</button>
+    </form>
+    {users.length > 0 && <label className="mt-2 grid gap-1">Usuario
+      <select className="rounded border border-slate-600 bg-slate-950 p-2" disabled={busy} value={selection?.id ?? ""} onChange={(e) => {
+        const user = users.find((u) => String(u.id) === e.target.value) || null;
+        setSelection(user); setChecked(user?.grants || []); setFeedback("");
+      }}>
+        <option value="">Elige una cuenta…</option>
+        {users.map((u) => <option key={u.id} value={u.id}>{u.name || "Cuenta"} (#{u.id})</option>)}
+      </select>
+    </label>}
+    {selection?.fixed && <p className="mt-2 text-sm text-slate-400">Su acceso se define por su función o por su planta asignada.</p>}
+    {selection && !selection.fixed && <fieldset disabled={busy} className="mt-2 space-y-2">
+      <legend className="text-sm text-slate-300">Empresas autorizadas</legend>
+      {companies.map((c) => <label key={c.key} className="flex items-center gap-2">
+        <input type="checkbox" checked={checked.includes(c.key)} onChange={(e) =>
+          setChecked((prev) => e.target.checked ? [...prev, c.key] : prev.filter((x) => x !== c.key))} />{c.label}
+      </label>)}
+      <button type="button" className="rounded bg-cyan-300 px-3 py-2 text-slate-950" onClick={() => void save()}>Guardar accesos</button>
+    </fieldset>}
+    {feedback && <p className="mt-2 text-sm text-slate-300" aria-live="polite">{feedback}</p>}
+  </section>;
 }

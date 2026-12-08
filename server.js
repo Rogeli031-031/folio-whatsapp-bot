@@ -7782,6 +7782,14 @@ app.get("/api/usuarios-admin/meta", dashboardAuthMiddleware, async (req, res) =>
   }
 });
 
+require("./lib/gasto-presupuesto-real").registerRoutes(app, {
+  pool,
+  auth: dashboardAuthMiddleware,
+  allowSession: (session) => !!session && !isSehOnlyAuth(session),
+  xlsx: XLSX,
+  config: process.env.GPR_MODULE_POLICY_JSON,
+});
+
 app.get("/api/usuarios-admin", dashboardAuthMiddleware, async (req, res) => {
   if (!assertUsuariosAdminClave(req)) {
     return res.status(403).json({ error: "Clave de acceso incorrecta" });

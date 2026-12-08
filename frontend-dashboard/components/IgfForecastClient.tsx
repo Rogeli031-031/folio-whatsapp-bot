@@ -132,6 +132,7 @@ function resolveIgfYearMonthFromCorte(
   return { year: uy, month: um, closed: uploadYmd > lastYmdOfMonth(uy, um) };
 }
 import { UsuariosAdminModal } from "@/components/UsuariosAdminModal";
+import { fetchGprAccess } from "@/lib/gasto-presupuesto-real";
 import { PlanMaestroModal } from "@/components/PlanMaestroModal";
 import { DirectorIaChatModal } from "@/modules/director-ia/components/DirectorIaChatModal";
 import ArrDicfCategoriaBucketsModal from "@/components/ArrDicfCategoriaBucketsModal";
@@ -432,6 +433,17 @@ export function IgfForecastContent() {
   const UPLOAD_DAY_STORAGE_KEY = "Diana";
   const VERSION_AS_OF_CORTE_KEY = "igf-forecast-version-as-of-corte";
   const [token, setToken] = useState<string | null>(null);
+  const [gprVisible, setGprVisible] = useState(false);
+  useEffect(() => {
+    setGprVisible(false);
+    if (!token) return;
+    const controller = new AbortController();
+    fetchGprAccess(token, controller.signal).then((access) => {
+      if (!controller.signal.aborted) setGprVisible(access.companies.length > 0);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [token]);
+
   const [unauthorized, setUnauthorized] = useState(false);
   const [igfForecast, setIgfForecast] = useState<IgfForecastResponse | null>(null);
   const [igfMini, setIgfMini] = useState<IgfForecastMiniResponse | null>(null);
@@ -1976,6 +1988,12 @@ export function IgfForecastContent() {
             className="inline-flex items-center gap-2 rounded border border-cyan-500/70 bg-slate-900 px-4 py-2 text-sm font-medium text-cyan-100 hover:bg-slate-800"
           >
             Compras
+          </Link>
+        )}
+        {gprVisible && (
+          <Link href="/gasto-presupuesto-real"
+            className="inline-flex items-center gap-2 rounded border border-cyan-500/70 bg-slate-900 px-4 py-2 text-sm font-medium text-cyan-100 hover:bg-slate-800">
+            Gasto Presupuesto Real
           </Link>
         )}
       </div>
