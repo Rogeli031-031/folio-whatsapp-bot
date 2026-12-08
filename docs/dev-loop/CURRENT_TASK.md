@@ -9,6 +9,7 @@ human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12
 
 objective: "Implementar y probar fuera de producción el módulo Gastos y Presupuesto, accesible desde el botón Gasto Presupuesto Real junto a Compras, con importación mensual y revisiones conservadas."
 in_scope:
+  - "frontend-dashboard/components/UsuariosAdminModal.tsx"
   - "docs/dev-loop/CURRENT_TASK.md"
   - "frontend-dashboard/components/IgfForecastClient.tsx"
   - "frontend-dashboard/app/gasto-presupuesto-real/page.tsx"
@@ -29,6 +30,7 @@ contracts_in_force:
   - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
   - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
 allowed_actions:
+  - "Agregar en Usuarios un permiso exclusivo de Gasto Presupuesto Real, sin cambiar otros módulos. Luis y Diana pueden otorgar o quitar acceso de lectura y elegir las plantas autorizadas por usuario. Luis, Diana, Gabriel González y Alejandro Ruiz pueden consultar todas las plantas; Gabriel y Alejandro no administran accesos. Cada GG se limita a su planta. Denegar por defecto y comprobar el permiso en el servidor para consultas, detalles y descargas. Registrar quién dio o quitó acceso. No aplicar permisos ni publicar en producción."
   - "Implementar y probar fuera de producción en feat/gasto-presupuesto-real. Preparar migración aditiva para revisión, sin aplicarla en producción. Hacer commit solo en la rama y abrir PR en borrador."
   - "Añadir la página responsiva junto a Compras. Acapulco como primer corte, con E9/E10 separados y consolidado sin duplicados. Reusar controles del servidor para identidad y alcance de planta, sin ampliar permisos."
   - "Presentar filtros de empresa, mes, corte y revisión; gráficas mensuales y por variación; tablas por rubro, canal y punto de venta cuando haya datos. Mostrar Gastos Planta, Corporativo ZC-ZP y STAFF CD JUÁREZ separados; pasivos fuera del gasto."
