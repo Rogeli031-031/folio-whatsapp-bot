@@ -46,7 +46,7 @@ export function GastoPresupuestoRealClient() {
   const [reload, setReload] = useState(0);
   const [showAccess, setShowAccess] = useState(false);
   const [metric, setMetric] = useState<"pesos" | "kg">("pesos");
-  const [trend, setTrend] = useState<Array<{ month: string; totalCents: string; budgetKg?: string | null }>>([]);
+  const [trend, setTrend] = useState<Array<{ month: string; totalCents: string | null; budgetKg?: string | null }>>([]);
   const [panel, setPanel] = useState<(typeof panels)[number]>("Resumen");
 
   useEffect(() => {
@@ -80,7 +80,7 @@ export function GastoPresupuestoRealClient() {
     setTrend([]);
     if (!token || !(access?.companies.some((item) => item.key === company) || (access?.acapulco && company === "ACAPULCO")) || !month || !cut) return;
     const ctrl = new AbortController();
-    apiFetch<Array<{ month: string; totalCents: string; budgetKg?: string | null }>>(GPR_ENDPOINT + "/trend", {
+    apiFetch<Array<{ month: string; totalCents: string | null; budgetKg?: string | null }>>(GPR_ENDPOINT + "/trend", {
       token, params: { company, month, cut, series, coverage }, signal: ctrl.signal, cache: "no-store",
     }).then((data) => { if (!ctrl.signal.aborted) setTrend(data); }).catch(() => {});
     return () => ctrl.abort();
@@ -200,10 +200,14 @@ export function GastoPresupuestoRealClient() {
           {panel !== "Pasivos" && report && !report.revision && <p className={card}>{report.incomplete ? "Falta la revisión de Gas Uribe o Hidrogás para calcular el consolidado." : "Sin revisión para este mes y corte."}</p>}
           {panel !== "Pasivos" && report?.revision && <>
             <p className="text-sm text-slate-300">{seriesLabels[series]} · {coverageLabels[coverage]} · {report.revision.state === "ABIERTO" ? "Mes abierto" : "Documentado, no implica gasto ejercido"}</p>
+            {!!report.coverageIssues?.length && <p className={card + " text-amber-300"} role="status">
+              Presupuesto incompleto. Faltan: {report.coverageIssues.join("; ")}. El detalle muestra solo lo registrado; no representa el total.
+            </p>}
             {panel === "Resumen" && <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className={card}>Presupuesto al corte <strong className="block text-xl text-cyan-200">{pesos(report.totalCents)}</strong></div>
               <div className={card}>Cambio frente al mes anterior <strong className="block text-xl text-cyan-200">{pesos(report.monthly?.deltaCents)}</strong>
-                <span className="text-sm text-slate-400">{report.monthly ? report.monthly.month + " · " + pesos(report.monthly.baseline) + " · " + formatPercent(report.monthly.deltaPct) : "Sin mes comparable"}</span>
+                <span className="text-sm text-slate-400">{report.monthly?.comparable ? report.monthly.month + " · " + pesos(report.monthly.baseline) + " · " + formatPercent(report.monthly.deltaPct)
+                  : report.monthly ? "No comparable: faltan rubros o cambió la cobertura" : "Sin mes comparable"}</span>
               </div>
               <div className={card}>Cambio frente a la revisión anterior <strong className="block text-xl text-cyan-200">{pesos(report.varianceCents)}</strong></div>
               <div className={card}>Costo presupuestado por kilo <strong className="block text-xl text-cyan-200">{formatRate(costPerKg({ totalCents: report.totalCents, budgetKg: report.revision.budgetKg }))}</strong></div>
@@ -228,13 +232,13 @@ export function GastoPresupuestoRealClient() {
               </div>
               <div role="list" className="mt-3 space-y-2">
                 {trend.map((row) => {
-                  const value = metric === "pesos" ? Number(row.totalCents) : costPerKg(row);
+                  const value = row.totalCents == null ? null : metric === "pesos" ? Number(row.totalCents) : costPerKg(row);
                   const max = Math.max(1, ...trend.map((item) => Math.abs(metric === "pesos" ? Number(item.totalCents) : costPerKg(item) ?? 0)));
                   return <div role="listitem" key={row.month} className="grid grid-cols-[5rem,1fr,auto] items-center gap-2 text-sm">
                     <span>{row.month}</span><div className="h-2 rounded bg-slate-800" aria-hidden="true">
                       <div className={(value ?? 0) >= 0 ? "h-2 rounded bg-cyan-400" : "h-2 rounded bg-amber-400"}
                         style={{ width: (Math.abs(value ?? 0) / max * 100) + "%" }} />
-                    </div><span>{metric === "pesos" ? pesos(row.totalCents) : formatRate(value)}</span>
+                    </div><span>{row.totalCents == null ? "Cobertura incompleta" : metric === "pesos" ? pesos(row.totalCents) : formatRate(value)}</span>
                   </div>;
                 })}
               </div>

@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const { normalizeRevision, selectAtCut, operatingTotal, monthComparison } = require("../lib/gasto-presupuesto-real");
 
 const line = { key: "demo-01", bucket: "GASTOS_PLANTA", category: "Nómina", concept: "Concepto de prueba", amount: "100.00", source: "Fuente de prueba" };
-const revision = { company: "EJEMPLO", month: "2026-12", effective: "2026-12-01", series: "SOLICITADO", coverage: "ORDINARIO", state: "ABIERTO", lines: [line] };
+const remaining = ["Rentas", "Servicios", "Taller", "Mantenimiento", "Gastos generales", "Impuestos planta"].map((category, i) =>
+  ({ ...line, key: "extra-" + i, category, amount: "0.00" }));
+const revision = { company: "EJEMPLO", month: "2026-12", effective: "2026-12-01", series: "SOLICITADO", coverage: "ORDINARIO", state: "ABIERTO", lines: [line, ...remaining] };
 
 test("only the version effective at the cutoff is selected", () => {
   const versions = [{ version: 2, effective: "2026-12-15" }, { version: 1, effective: "2026-12-01" }];
@@ -15,8 +17,8 @@ test("only the version effective at the cutoff is selected", () => {
 
 test("identical revisions have stable hashes independent of line order", () => {
   const second = { ...line, key: "demo-02", amount: "100" };
-  const first = normalizeRevision({ ...revision, lines: [line, second] });
-  const reordered = normalizeRevision({ ...revision, lines: [second, line] });
+  const first = normalizeRevision({ ...revision, lines: [line, second, ...remaining] });
+  const reordered = normalizeRevision({ ...revision, lines: [...remaining, second, line] });
   assert.equal(first.contentHash, reordered.contentHash);
   assert.equal(first.lines[0].amountCents, "10000");
   assert.notEqual(first.contentHash, normalizeRevision(revision).contentHash);
@@ -31,7 +33,7 @@ test("duplicate keys, invalid dates, unknown classifications and unsupported poi
 
 test("budgets reject liability rows and preserve documented zero", () => {
   assert.throws(() => normalizeRevision({ ...revision, lines: [{ ...line, bucket: "PASIVO" }] }), /Grupo/);
-  const { lines } = normalizeRevision({ ...revision, lines: [line, { ...line, bucket: "SIN_ASIGNAR", key: "demo-02", amount: "0.00" }] });
+  const { lines } = normalizeRevision({ ...revision, lines: [line, { ...line, bucket: "SIN_ASIGNAR", key: "demo-02", amount: "0.00" }, ...remaining] });
   assert.equal(operatingTotal(lines), "10000");
   assert.equal(lines[1].amountCents, "0");
 });
@@ -47,8 +49,9 @@ test("month change shows missing categories as unknown, and never forges percent
   const a = { totalCents: "250", lines: [{ category: "Nómina", amountCents: "200" }, { category: "Taller", amountCents: "50" }] };
   const b = { totalCents: "100", lines: [{ category: "Nómina", amountCents: "100" }, { category: "Rentas", amountCents: "0" }] };
   const m = monthComparison(a,b,"2026-11");
-  assert.equal(m.deltaCents, "150");
-  assert.equal(m.deltaPct, 150);
+  assert.equal(m.comparable, false);
+  assert.equal(m.deltaCents, null);
+  assert.equal(m.deltaPct, null);
   assert.deepEqual(m.categories,[
     {category:"Nómina", before:"100",after:"200",deltaCents:"100",deltaPct:100},
     {category:"Rentas", before:"0",after:null,deltaCents:null,deltaPct:null},
@@ -89,7 +92,7 @@ test("a direct grant is limited to the official catalog and does not confer admi
 });
 
 const { registerRoutes } = require("../lib/gasto-presupuesto-real");
-function appHarness(companyScope, debt = "balance") {
+function appHarness(companyScope, debt = "balance", omitCurrentCategory = null) {
   const routes = new Map();
   const app = Object.fromEntries(["get", "put", "post"].map((method) => [method, (url, _auth, handler) => routes.set(method + " " + url, handler)]));
   const policy = { companyPlantIds: { E7: 1, E8: 2, E9: 3, E10: 4, E12: 5, E13: 6, E15: 7 }, admins: [], regionalReaders: [] };
@@ -106,7 +109,8 @@ function appHarness(companyScope, debt = "balance") {
     }
     if (sql.includes("FROM public.gpr_revision_line")) return { rows: [
       { key: "p", category: "Nómina", bucket: "GASTOS_PLANTA", amountCents: {32:"40", 33:"50", 34:"75"}[bind[0]] },
-    ] };
+      ...remaining.map((l) => ({ ...l, amountCents: "0" })),
+    ].filter((line) => bind[0] !== "33" || line.category !== omitCurrentCategory) };
     if (sql.includes("FROM public.gpr_liability_cut")) return { rows: debt === "missing" ? [] : [
       { id: "55", cut:"2026-11-30", version:1, source:"Acta de prueba", zero:debt === "zero" },
     ] };
@@ -164,4 +168,46 @@ test("certified zero liabilities are not missing, and do not depend on the budge
   const q = { company:"E8", month:"2026-12", cut:"2026-12-12", series:"AUTORIZADO" };
   assert.equal((await appHarness(2,"zero").call("get","/report",q)).value.liabilities.totalCents,"0");
   assert.equal((await appHarness(2,"missing").call("get","/report",q)).value.liabilities,null);
+});
+
+
+test("ordinary imports require source rows for all seven rubros and accept an explicit zero", () => {
+  assert.throws(() => normalizeRevision({ ...revision, lines: [line] }), /ordinario incompleto/);
+  assert.throws(() => normalizeRevision({ ...revision, lines: revision.lines.filter((l) => l.category !== "Gastos generales") }), /Faltan rubros: Gastos generales/);
+  const regular = normalizeRevision({ ...revision, lines: [{...line, category:"NOMINA"}, ...remaining] });
+  assert.equal(regular.lines.find((l) => l.key === line.key).category, "Nómina");
+  assert.equal(regular.lines.find((l) => l.category === "Mantenimiento").amountCents, "0");
+  // Full-coverage source catalogs are not inferred from the ordinary template.
+  assert.doesNotThrow(() => normalizeRevision({ ...revision, coverage:"COMPLETO", lines:[line] }));
+});
+
+test("a pre-existing incomplete revision shows detail but no false total or Excel variation", async () => {
+  const { call, sheets } = appHarness(2,"balance","Gastos generales");
+  const q = { company:"E8", month:"2026-12", cut:"2026-12-12" };
+  const {value} = await call("get","/report",q);
+  assert.equal(value.totalCents,null);
+  assert.equal(value.monthly.comparable,false);
+  assert.equal(value.monthly.deltaCents,null);
+  assert.equal(value.monthly.categories.find((i) => i.category === "Nómina").deltaCents,"10");
+  assert.deepEqual(value.coverageIssues,["E8 · Gastos generales"]);
+  assert.equal((await call("get","/export",q)).statusCode,200);
+  const meta = new Map(sheets.find(([name]) => name === "Corte")[1]);
+  assert.equal(meta.get("Cambio mensual (MXN)"),null);
+  assert.equal(meta.get("Presupuesto al corte (MXN)"),null);
+  assert.match(meta.get("Cobertura de la revisión"),/Incompleta/);
+});
+
+test("a missing company contribution in a consolidated category is not a saving", () => {
+  const a = { totalCents:"800", parts:["A","B"], lines:[
+    {company:"A",category:"Nómina",amountCents:"100"}, {company:"B",category:"Nómina",amountCents:"200"},
+    {company:"A",category:"Gastos generales",amountCents:"500"},
+  ]};
+  const b = { totalCents:"900", parts:["A","B"], lines:[
+    {company:"A",category:"Nómina",amountCents:"100"}, {company:"B",category:"Nómina",amountCents:"200"},
+    {company:"A",category:"Gastos generales",amountCents:"500"}, {company:"B",category:"Gastos generales",amountCents:"100"},
+  ]};
+  const m=monthComparison(a,b,"2026-11");
+  assert.equal(m.comparable,false);
+  assert.equal(m.deltaCents,null);
+  assert.deepEqual(m.categories.map(({after,deltaCents})=>[after,deltaCents]), [[null,null],["300","0"]]);
 });

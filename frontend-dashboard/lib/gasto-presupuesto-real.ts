@@ -15,9 +15,9 @@ type Line = {
   source: string; reason: string | null;
 };
 export type Report = {
-  revision: Revision | null; incomplete?: boolean; revisions: Revision[]; lines: Line[]; removed?: Line[];
+  revision: Revision | null; incomplete?: boolean; coverageIssues?: string[]; revisions: Revision[]; lines: Line[]; removed?: Line[];
   totalCents: string | null; varianceCents: string | null; series: Series; coverage: Coverage;
-  monthly: null | { month: string; baseline: string; deltaCents: string; deltaPct: number | null; revision: Revision;
+  monthly: null | { month: string; baseline: string | null; comparable: boolean; deltaCents: string | null; deltaPct: number | null; revision: Revision;
     categories: Array<{ category: string; before: string | null; after: string | null; deltaCents: string | null; deltaPct: number | null }> };
   liabilities: null | { cut: string; source: string; zero: boolean; totalCents: string;
     payableCents: string | null; nonpayableCents: string | null;
