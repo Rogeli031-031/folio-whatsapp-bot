@@ -53,3 +53,53 @@ test("byte-limited pages continue with a bounded offset linked to exact dates",a
   assert.equal((await run({...sales,hasta:"2026-12-04",cursor},[])).code,400);
   assert.equal(build({...equipment,cursor:"abc"},key),null);
 });
+
+const pdv={reporte:"ventas_pdv",planta:"PUEBLA",desde:"2026-12-01",hasta:"2026-12-07"};
+test("PDV uses only exact plant and date parameters on both ARR sources",()=>{
+  const names={PUEBLA:"Puebla",TEHUACAN:"Tehuacan",ACAPULCO:"Acapulco",
+    QUERETARO:"Queretaro",SANLUIS:"San Luis",MORELOS:"Morelos"};
+  for(const [planta,code] of Object.entries(names)){
+    const {q}=build({...pdv,planta},key);
+    assert.deepEqual(q.values,[code,pdv.desde,pdv.hasta]);
+    assert.equal((q.text.match(/WHERE plant_code=\$1 AND fecha BETWEEN \$2::date AND \$3::date/g)||[]).length,2);
+  }
+  for(const body of [
+    {...pdv,planta:"GLOBAL"},{...pdv,planta:"toString"},{...pdv,planta:"PUEBLA,TEHUACAN"},
+    {...pdv,desde:"2026-02-30"},{...pdv,hasta:"2027-01-01"},{...pdv,folio:1},
+    {...pdv,operador:"Operador de prueba"},{...pdv,desde:null}
+  ]) assert.equal(build(body,key),null);
+});
+
+test("PDV bridge denies anonymous reads and binds pagination to plant and dates",async()=>{
+  const rows=Array.from({length:201},(_,i)=>({fecha:"2026-12-03",canal:"Casa",
+    subcanal:"Autotanque",punto_venta:"AT-"+(i+1),operador:null,kg:"1",estado:"conciliado",
+    estado_pdv:"clave_registrada",estado_operador:"sin_registro"}));
+  const noAuth=await run(pdv,rows,"invalid");
+  assert.equal(noAuth.code,401);
+  assert.equal(noAuth.sql.length,0);
+  const first=await run(pdv,rows);
+  assert.equal(first.code,200);
+  assert.equal(first.data.filas.length,200);
+  assert.ok(first.data.nota.includes("no significan venta cero"));
+  assert.deepEqual(first.sql.filter(x=>typeof x==="string"),
+    ["BEGIN READ ONLY","SET LOCAL statement_timeout='4500ms'","ROLLBACK"]);
+  const cursor=first.data.siguiente_cursor;
+  const next=await run({...pdv,cursor},rows.slice(200));
+  assert.deepEqual(next.selected.values,["Puebla",pdv.desde,pdv.hasta,200]);
+  assert.equal(next.data.filas.length,1);
+  for(const filters of [{planta:"TEHUACAN"},{hasta:"2026-12-08"},{reporte:"ventas_cliente"}]){
+    const denied=await run({...pdv,cursor,...filters},[]);
+    assert.equal(denied.code,400);
+    assert.equal(denied.sql.length,0);
+  }
+});
+
+test("PDV projection keeps registered operator, not customer, and suppresses unverified allocations",()=>{
+  const {q}=build(pdv,key);
+  assert.match(q.text,/sum\(kg\) AS kg[\s\S]*GROUP BY 1,2,3,4,5/);
+  assert.match(q.text,/FULL JOIN pdv_totals p USING\(fecha,canal,subcanal\)/);
+  assert.match(q.text,/WHERE c\.estado='conciliado'/);
+  assert.match(q.text,/NULL,NULL,kg_arr,estado,'sin_detalle','sin_detalle'/);
+  assert.match(q.text,/THEN btrim\(empleado\) END AS operador/);
+  assert.doesNotMatch(q.text,/cliente_norm|SELECT\s+\*|THEN pdv_original|n[oó]mina|salario/i);
+});

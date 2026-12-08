@@ -36,6 +36,61 @@ const workshop = Object.freeze({
   PUEBLA:"puebla", TEHUACAN:"tehuacan", QUERETARO:"queretaro",
   SANLUIS:"san_luis", MORELOS:"morelos"
 });
+function ventasPdv(v) {
+  // Report grains are deliberately distinct from ARR's customer grain.
+  // A source label that is not an explicit code must not leak through as a PDV name.
+  return qText(`WITH arr_totals AS (
+    SELECT fecha,coalesce(canal,'') AS canal,coalesce(subcanal,'') AS subcanal,sum(kg) AS kg
+    FROM arr.ventas_diarias_cliente
+    WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+    GROUP BY 1,2,3
+  ), pdv_clean AS (
+    SELECT fecha,coalesce(canal,'') AS canal,coalesce(subcanal,'') AS subcanal,kg,
+      CASE WHEN estado_pdv='unidad_candidata'
+          AND upper(btrim(unidad_candidata)) ~ '^AT-[0-9]{1,5}$'
+        THEN upper(btrim(unidad_candidata))
+        WHEN upper(btrim(pdv_original)) ~ '^(AT|PT|EST|PDV)-[0-9]{1,5}$'
+        THEN upper(btrim(pdv_original)) END AS punto_venta,
+      CASE WHEN length(btrim(empleado)) BETWEEN 1 AND 120
+          AND btrim(empleado) !~ '[[:cntrl:]]'
+        THEN btrim(empleado) END AS operador
+    FROM arr.ventas_diarias_pdv
+    WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
+  ), pdv_groups AS (
+    SELECT fecha,canal,subcanal,punto_venta,operador,sum(kg) AS kg
+    FROM pdv_clean GROUP BY 1,2,3,4,5
+  ), pdv_totals AS (
+    SELECT fecha,canal,subcanal,sum(kg) AS kg
+    FROM pdv_groups GROUP BY 1,2,3
+  ), cobertura AS (
+    SELECT fecha,canal,subcanal,a.kg AS kg_arr,
+      CASE WHEN a.fecha IS NULL THEN 'arr_no_cargado'
+           WHEN p.fecha IS NULL THEN 'detalle_no_cargado'
+           WHEN a.kg IS DISTINCT FROM p.kg THEN 'no_conciliado'
+           ELSE 'conciliado' END AS estado
+    FROM arr_totals a FULL JOIN pdv_totals p USING(fecha,canal,subcanal)
+  ), reporte AS (
+    SELECT p.fecha,p.canal,p.subcanal,p.punto_venta,p.operador,p.kg,
+      c.estado,
+      CASE WHEN p.punto_venta IS NULL THEN 'sin_identificar'
+           ELSE 'clave_registrada' END AS estado_pdv,
+      CASE WHEN p.operador IS NULL THEN 'sin_registro'
+           ELSE 'nombre_registrado' END AS estado_operador
+    FROM pdv_groups p JOIN cobertura c USING(fecha,canal,subcanal)
+    WHERE c.estado='conciliado'
+    UNION ALL
+    SELECT fecha,canal,subcanal,NULL,NULL,kg_arr,estado,'sin_detalle','sin_detalle'
+    FROM cobertura WHERE estado<>'conciliado'
+    UNION ALL
+    SELECT d.dia::date,NULL,NULL,NULL,NULL,NULL,'sin_datos','sin_detalle','sin_detalle'
+    FROM generate_series($2::date::timestamp,$3::date::timestamp,interval '1 day') AS d(dia)
+    WHERE NOT EXISTS (SELECT 1 FROM cobertura c WHERE c.fecha=d.dia::date)
+  )
+  SELECT fecha::text,canal,subcanal,punto_venta,operador,kg,estado,estado_pdv,estado_operador
+  FROM reporte
+  ORDER BY fecha,canal NULLS LAST,subcanal NULLS LAST,punto_venta NULLS LAST,operador NULLS LAST
+  `,dates(v));
+}
 const F = Object.freeze({
   productividad_pipas: {period:true,fullMonth:true,privateStore:true,
     make:v=>buildPublishedUnitProductivityQuery(v.planta,v.from,v.to),
@@ -43,6 +98,8 @@ const F = Object.freeze({
   ventas_cliente: {period:true, make:v=>qText(`SELECT fecha, cliente_norm AS cliente, canal, subcanal, kg
     FROM arr.ventas_diarias_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
     ORDER BY fecha, cliente_norm, canal, subcanal`,dates(v))},
+  ventas_pdv: {period:true,make:ventasPdv,
+    caveat:"Fuente: ARR. Kilos conciliados por fecha y canal/subcanal. Punto sin identificar y operador sin registro son distintos. Si el detalle falta o no concilia, solo se muestra el total ARR, sin asignación. Sin datos o ARR no cargado no significan venta cero. Las claves y nombres son los registrados, no una validación de identidad."},
   comisiones_descuentos: {period:true, make:v=>qText(`
     WITH c AS (
       SELECT fecha, cliente_norm, monto, 'concentrado_arr' AS fuente FROM arr.descuentos_diarios_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
