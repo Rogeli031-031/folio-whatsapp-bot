@@ -2,7 +2,7 @@
 # Repositorio: Rogeli031-031/folio-whatsapp-bot
 # Rama de implementación propuesta: feat/gasto-presupuesto-real
 task_id: "DASHBOARD-GASTO-PRESUPUESTO-REAL"
-status: “authorized”
+status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
 authorized_at: "2026-12-07T19:18:36-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-07"
