@@ -103,3 +103,62 @@ test("PDV projection keeps registered operator, not customer, and suppresses unv
   assert.match(q.text,/THEN btrim\(empleado\) END AS operador/);
   assert.doesNotMatch(q.text,/cliente_norm|SELECT\s+\*|THEN pdv_original|n[oó]mina|salario/i);
 });
+
+const fleet={reporte:"padron_pipas",planta:"PUEBLA",desde:"2026-12-01",hasta:"2026-12-07"};
+test("fleet uses the explicitly allowed plant and separate dates for sales and shop cutoff",()=>{
+  const maps={PUEBLA:["Puebla","puebla"],TEHUACAN:["Tehuacan","tehuacan"],
+    QUERETARO:["Queretaro","queretaro"],SANLUIS:["San Luis","san_luis"],
+    MORELOS:["Morelos","morelos"],ACAPULCO:["Acapulco",null]};
+  for(const [planta,[code,taller]] of Object.entries(maps)){
+    const {q}=build({...fleet,planta},key);
+    assert.deepEqual(q.values.slice(0,3),[code,fleet.desde,fleet.hasta]);
+    assert.equal(q.values[4],planta);
+    assert.match(q.text,/p\."NOMBRE"=\$1/);
+    assert.match(q.text,/report_date<=\$3::date/);
+    assert.match(q.text,/cobertura_padron/);
+    assert.match(q.text,/venta_sin_pipa_atribuible/);
+    assert.doesNotMatch(q.text,/"(PLACAS|SERIE)"|\b(salario|nomina)\b/i);
+    if(taller)assert.ok(q.text.includes("arr.igf_"+taller+"_taller_revision"));
+    else assert.match(q.text,/company_code IN \('E9','E10'\)/);
+    assert.equal(q.values[3].length,planta==="ACAPULCO"?27:0);
+  }
+  for(const bad of [{planta:"GLOBAL"},{planta:"E7"},{planta:"PUEBLA,TEHUACAN"},
+    {planta:"constructor"},{desde:"2026-02-29"},{hasta:"2025-12-31"},
+    {hasta:"2027-01-01"},{empleado:"fixture"},{folio:123}]){
+    assert.equal(build({...fleet,...bad},key),null);
+  }
+});
+test("Acapulco roster is E9 historical and not copied to prior or later cutoffs",()=>{
+  const a={...fleet,planta:"ACAPULCO"};
+  const december=build(a,key).q;
+  assert.equal(december.values[3].length,27);
+  assert.ok(!december.values[3].includes("AT-005")&&!december.values[3].includes("AT-026"));
+  for(const [desde,hasta] of [["2026-12-01","2026-12-05"],["2026-11-01","2026-11-30"],
+    ["2027-01-01","2027-01-05"]]){
+    assert.deepEqual(build({...a,desde,hasta},key).q.values[3],[]);
+  }
+  assert.match(december.text,/empresa_no_identificada_en_venta/);
+  assert.match(december.text,/en_parte_no_disponibilidad_actual/);
+});
+test("fleet bridge is read-only and only its exact plant, report and period can continue",async()=>{
+  const denied=await run(fleet,[],"invalid");
+  assert.equal(denied.code,401);
+  assert.deepEqual(denied.sql,[]);
+  const rows=Array.from({length:201},(_,i)=>({tipo:"unidad_padron",unidad:"AT-"+(i+1),kg:null}));
+  const first=await run(fleet,rows);
+  assert.equal(first.code,200);
+  assert.equal(first.data.filas.length,200);
+  assert.match(first.data.nota,/no acredita flota activa/);
+  assert.deepEqual(first.sql.filter(x=>typeof x==="string"),
+    ["BEGIN READ ONLY","SET LOCAL statement_timeout='4500ms'","ROLLBACK"]);
+  const cursor=first.data.siguiente_cursor;
+  assert.ok(cursor);
+  const next=await run({...fleet,cursor},rows.slice(200));
+  assert.equal(next.selected.values.at(-1),200);
+  assert.equal(next.data.filas.length,1);
+  for(const changed of [{planta:"MORELOS"},{hasta:"2026-12-08"},{reporte:"ventas_pdv"}]){
+    const fail=await run({...fleet,...changed,cursor},[]);
+    assert.equal(fail.code,400);
+    assert.deepEqual(fail.sql,[]);
+  }
+});
