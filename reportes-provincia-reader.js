@@ -1,6 +1,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const {buildPublishedUnitProductivityQuery}=require("./lib/igf-provincia-productividad-cortes-privados");
+const {decemberProfile}=require("./lib/igf-acapulco-diciembre-2026");
 const PATH = "/api/reportes-provincia/v1/consulta";
 const PLANTS = Object.freeze({
   ACAPULCO: [1, "Acapulco", [1,11,12]], PUEBLA: [2,"Puebla",[2,14]],
@@ -36,10 +37,9 @@ const workshop = Object.freeze({
   PUEBLA:"puebla", TEHUACAN:"tehuacan", QUERETARO:"queretaro",
   SANLUIS:"san_luis", MORELOS:"morelos"
 });
-function ventasPdv(v) {
-  // Report grains are deliberately distinct from ARR's customer grain.
-  // A source label that is not an explicit code must not leak through as a PDV name.
-  return qText(`WITH arr_totals AS (
+// Report grains are deliberately distinct from ARR's customer grain.
+// A source label that is not an explicit code must not leak through as a PDV name.
+const ventasPdvSql = `WITH arr_totals AS (
     SELECT fecha,coalesce(canal,'') AS canal,coalesce(subcanal,'') AS subcanal,sum(kg) AS kg
     FROM arr.ventas_diarias_cliente
     WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
@@ -89,7 +89,124 @@ function ventasPdv(v) {
   SELECT fecha::text,canal,subcanal,punto_venta,operador,kg,estado,estado_pdv,estado_operador
   FROM reporte
   ORDER BY fecha,canal NULLS LAST,subcanal NULLS LAST,punto_venta NULLS LAST,operador NULLS LAST
-  `,dates(v));
+  `;
+
+function ventasPdv(v) {
+  return qText(ventasPdvSql,dates(v));
+}
+
+// Match only strict economic numbers within the selected plant and, for workshop,
+// the recorded company. These keys are not global vehicle identifiers.
+const ecoShape = '^(AT|T)[ /-]?[0-9]{1,5}$';
+const ecoKey = field => `case when upper(btrim(${field}::text)) ~ '${ecoShape}'
+  then nullif(ltrim(regexp_replace(upper(btrim(${field}::text)), '^(AT|T)[ /-]?', ''),'0'),'') end`;
+function padronPipas(v) {
+  const acapulco = v.planta==="ACAPULCO";
+  const profile = acapulco && v.to>="2026-12-06"
+    ? decemberProfile(v.code,+v.to.slice(0,4),+v.to.slice(5,7)) : null;
+  const e9 = profile ? profile.roster : [];
+  const shop = workshop[v.planta];
+  const report = acapulco
+    ? `SELECT DISTINCT ON (company_code) id,report_date AS fecha,company_code AS empresa
+        FROM arr.igf_taller_reporte_revision
+        WHERE upper(plant_code)=upper($1) AND company_code IN ('E9','E10') AND report_date<=$3::date
+        ORDER BY company_code,report_date DESC,revision DESC,id DESC`
+    : `SELECT id,report_date AS fecha,NULL::text AS empresa
+        FROM arr.igf_${shop}_taller_revision
+        WHERE report_date<=$3::date ORDER BY report_date DESC,revision DESC,id DESC LIMIT 1`;
+  const detail = acapulco
+    ? `SELECT r.empresa,r.fecha,d.eco::text AS unidad,d.section FROM corte_taller r
+        JOIN arr.igf_taller_reporte_unidad d ON d.revision_id=r.id`
+    : `SELECT r.empresa,r.fecha,d.unit_code AS unidad,d.section FROM corte_taller r
+        JOIN arr.igf_${shop}_taller_detalle d ON d.revision_id=r.id
+        WHERE upper(btrim(d.kind)) IN ('AUTOTANQUE','PIPA')`;
+  const width = acapulco ? 3 : 2;
+  const norm = col => `'AT-'||lpad(${col},greatest(${width},length(${col})),'0')`;
+  return qText(`WITH corte_taller AS (${report}),
+    taller_observado AS (
+      SELECT empresa,fecha,${ecoKey("unidad")} AS eco,
+        string_agg(DISTINCT seccion,', ' ORDER BY seccion) AS seccion
+      FROM (
+        SELECT empresa,fecha,unidad,CASE lower(btrim(section))
+          WHEN 'mayor' THEN 'Mayor' WHEN 'menor' THEN 'Menor' END AS seccion
+        FROM (${detail}) t
+      ) s GROUP BY 1,2,3
+    ),
+    padron_base AS (
+      SELECT 'E7'::text AS empresa,a."NUMERO" AS unidad,'gas_uber_puebla'::text AS fuente,
+        NULL::date AS fecha_referencia
+      FROM gasuber."ID-PDV-AUTOTANQUE" a JOIN gasuber."ID-PLANTAS" p ON p.id=a.planta_id
+      WHERE $5::text='PUEBLA' AND p."NOMBRE"=$1
+      UNION ALL
+      SELECT 'E9',u,'padron_e9_diciembre_2026',DATE '2026-12-06'
+      FROM unnest($4::text[]) AS x(u) WHERE $5::text='ACAPULCO'
+    ),
+    padron AS (
+      SELECT empresa,${ecoKey("unidad")} AS eco,min(upper(btrim(unidad))) AS unidad,
+        count(*)::int AS registros_padron,fuente,fecha_referencia
+      FROM padron_base WHERE ${ecoKey("unidad")} IS NOT NULL GROUP BY 1,2,5,6
+    ),
+    ventas AS (${ventasPdvSql}),
+    pdv_pipa AS (
+      SELECT v.*,
+        CASE WHEN v.punto_venta LIKE 'AT-%' THEN ${ecoKey("v.punto_venta")} END AS eco
+      FROM ventas v
+    ),
+    movimientos AS (
+      SELECT p.fecha::date AS fecha,p.eco,p.canal,p.subcanal,p.estado,sum(p.kg) AS kg
+      FROM pdv_pipa p
+      WHERE p.eco IS NOT NULL OR lower(btrim(p.subcanal))='autotanque'
+        OR p.estado='sin_datos'
+      GROUP BY 1,2,3,4,5
+    ),
+    salida AS (
+      SELECT 0 AS orden,'cobertura_padron'::text AS tipo,
+        min(p.empresa) AS empresa,NULL::text AS unidad,NULL::text AS unidad_fuente,
+        max(p.fecha_referencia) AS fecha,NULL::text AS canal,NULL::text AS subcanal,NULL::numeric AS kg,
+        CASE WHEN count(*)=0 THEN 'padron_no_verificado'
+             WHEN $5::text='PUEBLA' THEN 'padron_nominal_sin_vigencia'
+             ELSE 'padron_historico_empresa' END AS estado,
+        min(p.fuente) AS fuente,NULL::text AS taller,
+        CASE WHEN count(*)=0 THEN NULL ELSE count(*)::int END AS total_registradas,
+        NULL::text AS cruce_padron
+      FROM padron p
+      UNION ALL
+      SELECT 1,'unidad_padron',p.empresa,${norm("p.eco")},p.unidad,p.fecha_referencia,
+        NULL,NULL,NULL,CASE WHEN p.registros_padron=1 THEN 'registrada'
+                            ELSE 'economico_repetido_revisar' END,p.fuente,NULL,NULL,NULL
+      FROM padron p
+      UNION ALL
+      SELECT 2,'corte_taller',t.empresa,NULL,NULL,t.fecha,NULL,NULL,NULL,
+        'parte_registrado','igf_taller',NULL,NULL,NULL FROM corte_taller t
+      UNION ALL
+      SELECT 3,'unidad_en_parte_taller',t.empresa,${norm("t.eco")},NULL,t.fecha,NULL,NULL,NULL,
+        'en_parte_no_disponibilidad_actual','igf_taller',t.seccion,NULL,
+        CASE WHEN p.eco IS NOT NULL THEN 'coincide_padron'
+             WHEN EXISTS (SELECT 1 FROM padron x WHERE x.empresa IS NOT DISTINCT FROM coalesce(t.empresa,CASE WHEN $5::text='PUEBLA' THEN 'E7' END))
+               THEN 'fuera_del_padron_registrado'
+             ELSE 'padron_no_verificado' END
+      FROM taller_observado t
+      LEFT JOIN padron p ON p.eco=t.eco
+       AND p.empresa=coalesce(t.empresa,CASE WHEN $5::text='PUEBLA' THEN 'E7' END)
+      WHERE t.eco IS NOT NULL
+      UNION ALL
+      SELECT 4,CASE WHEN m.eco IS NOT NULL THEN 'venta_por_pipa'
+                    WHEN m.estado='sin_datos' THEN 'cobertura_venta'
+                    ELSE 'venta_sin_pipa_atribuible' END,
+        NULL,CASE WHEN m.eco IS NOT NULL THEN ${norm("m.eco")} END,NULL,m.fecha,
+        m.canal,m.subcanal,m.kg,m.estado,'arr',NULL,NULL,
+        CASE WHEN m.eco IS NULL THEN NULL
+             WHEN $5::text='ACAPULCO' THEN 'empresa_no_identificada_en_venta'
+             WHEN p.eco IS NOT NULL THEN 'coincide_padron'
+             WHEN EXISTS (SELECT 1 FROM padron) THEN 'fuera_del_padron_registrado'
+             ELSE 'padron_no_verificado' END
+      FROM movimientos m LEFT JOIN padron p ON $5::text='PUEBLA' AND p.eco=m.eco
+    )
+    SELECT tipo,empresa,unidad,unidad_fuente,fecha::text,canal,subcanal,kg,
+      estado,fuente,taller,total_registradas,cruce_padron
+    FROM salida ORDER BY orden,fecha NULLS LAST,empresa NULLS LAST,unidad NULLS LAST,
+      canal NULLS LAST,subcanal NULLS LAST,estado`,
+  [...dates(v),e9,v.planta]);
 }
 const F = Object.freeze({
   productividad_pipas: {period:true,fullMonth:true,privateStore:true,
@@ -100,6 +217,8 @@ const F = Object.freeze({
     ORDER BY fecha, cliente_norm, canal, subcanal`,dates(v))},
   ventas_pdv: {period:true,make:ventasPdv,
     caveat:"Fuente: ARR. Kilos conciliados por fecha y canal/subcanal. Punto sin identificar y operador sin registro son distintos. Si el detalle falta o no concilia, solo se muestra el total ARR, sin asignación. Sin datos o ARR no cargado no significan venta cero. Las claves y nombres son los registrados, no una validación de identidad."},
+  padron_pipas: {period:true,make:padronPipas,
+    caveat:"Padrón registrado, venta y taller son evidencias distintas. Padrón nominal sin vigencia no acredita flota activa ni padrón histórico; padrón E9 no cubre E10. Un corte sin parte no confirma disponibilidad. Las ventas de Acapulco no identifican empresa. Las ventas por pipa proceden de códigos AT y concilian con ARR; el resto de Autotanque se conserva sin pipa atribuible, no es cero. No se incluyen traspasos de la sábana ni datos personales."},
   comisiones_descuentos: {period:true, make:v=>qText(`
     WITH c AS (
       SELECT fecha, cliente_norm, monto, 'concentrado_arr' AS fuente FROM arr.descuentos_diarios_cliente WHERE plant_code=$1 AND fecha BETWEEN $2::date AND $3::date
