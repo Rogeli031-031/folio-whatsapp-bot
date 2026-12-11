@@ -1,31 +1,29 @@
-# Rama: Historico-Cierres-Provincia
-task_id: "HISTORICO-CIERRES-PROVINCIA-2026"
-status: DONE_PENDING_REVIEW
+# Rama: Historico-Cierres-Provincia-Carga1
+task_id: "HISTORICO-CIERRES-PROVINCIA-CARGA1-2026"
+status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-12-11T16:04:46-06:00"
+authorized_at: "2026-12-11T16:20:00-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
 
-objective: "Preparar y probar fuera de producción un registro versionado de los cierres de septiembre a noviembre de 2026 de Provincia, separado de presupuesto solicitado, programación, folios e IGF."
+objective: "Preparar la primera carga privada de ocho totales cotejados en public.gpr_historico_cierres de folios-db, para ejecución del administrador en pgAdmin."
 in_scope:
   - "docs/dev-loop/CURRENT_TASK.md"
-  - "sql/20261211_gpr_historico_cierres.sql"
-  - "lib/gpr-historico-cierres.js"
-  - "test/gpr-historico-cierres.test.js"
-  - "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+  - "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-CARGA1-2026.md"
+  - "Referencia de solo lectura: migración sql/20261211_gpr_historico_cierres.sql del PR #217, commit f104f0d468daf1e6270ab6eecaef360451545cb7."
+  - "8 totales de planta, revisión 1: E7, E8 y E12 septiembre con vigencia 2026-10-03; E7 y E12 octubre con vigencia 2026-11-03; E7, E8 y E12 noviembre con vigencia 2026-12-03."
 out_of_scope:
-  - "Producción, cargas reales, despliegue, integración, cambios a main, #216, IGF, ARR, Compras, Claude, roles vigentes y Director IA."
-  - "Nómina individual, nombres, salarios, comprobantes personales y archivos privados en GitHub."
-  - "Publicar estados finales, distribuir importes sin detalle de origen o llenar faltantes con cero."
+  - "Los otros 13 cierres, presupuesto, programación, nómina, otros rubros, IGF, ARR, #216, Dashboard y permisos."
+  - "Estados financieros FINAL, cambios a tablas existentes, publicación y despliegue."
 contracts_in_force:
   - "docs/director-ia/DIRECTOR_IA_CONSTITUTION.md"
   - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
   - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
 allowed_actions:
-  - "Diseñar y ensayar DDL aditivo en PostgreSQL aislado. Modelar empresa, mes, serie, rubro, revisión, vigencia, estado, huella y referencia de origen."
-  - "Preparar validación previa de archivos sin escritura; separar E9/E10, evitar duplicar folios y preservar valor ausente con motivo. Incorporar dimensiones de estación/unidad solo cuando sean explícitas y verificables; no distribuir totales."
-  - "Usar datos sintéticos en las pruebas versionadas; prevalidar los controles cotejados localmente sin publicar importes privados y comprobar que una carga repetida no duplica ni sobrescribe."
-  - "Hacer commit y push solo a Historico-Cierres-Provincia, después de autorización humana, entregar PR en borrador y plan de carga/reversión para revisión. No fusionar."
+  - "Cotejar el lote con las fuentes privadas; ensayar en aislamiento creación, primera carga y repetición sin duplicados. Verificar respaldo, destino y permisos efectivos antes de presentar el paquete privado al administrador."
+  - "Tras revisar el paquete, solo el administrador ejecuta en pgAdmin la migración aditiva y la carga de esos ocho totales. El agente verifica en solo lectura."
+  - "Registrar verificación sin importes ni fuentes privadas en GitHub; ante diferencias o permisos inesperados, detenerse antes de confirmar la transacción."
 forbidden_actions:
-  - "Editar la autorización humana, aprobar gates, cargar datos en producción, subir datos privados/credenciales a GitHub, modificar main, fusionar o desplegar."
+  - "Modificar la autorización humana, escribir en producción como agente, sobrescribir históricos, cambiar permisos o subir datos privados a GitHub."
+  - "Fusionar, desplegar, modificar main o abrir otro lote."
 max_attempts: 1
-result_report_path: "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+result_report_path: "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-CARGA1-2026.md"
