@@ -1,6 +1,6 @@
 # Rama: Historico-Cierres-Provincia-Carga1
 task_id: "HISTORICO-CIERRES-PROVINCIA-CARGA1-2026"
-status: AUTHORIZED
+status: IN_PROGRESS
 authorized_by: "HUMAN_APPROVER"
 authorized_at: "2026-12-11T16:20:00-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
