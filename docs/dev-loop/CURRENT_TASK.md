@@ -1,6 +1,6 @@
 # Rama: Gasto-Presupuesto-Real
 task_id: "DASHBOARD-GPR-PRIMER-PASE"
-status: IN_PROGRESS
+status: DONE_PENDING_REVIEW
 authorized_by: "HUMAN_APPROVER"
 authorized_at: "2026-12-11T13:24:46-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"

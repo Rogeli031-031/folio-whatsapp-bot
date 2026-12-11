@@ -7782,6 +7782,18 @@ app.get("/api/usuarios-admin/meta", dashboardAuthMiddleware, async (req, res) =>
   }
 });
 
+// Separate read-only release. Existing Dashboard roles and routes stay untouched.
+{
+  const gprSigningKey = process.env.DASHBOARD_JWT_SECRET || process.env.JWT_SECRET || "";
+  require("./lib/gasto-presupuesto-real").registerRoutes(app, {
+    pool, auth: dashboardAuthMiddleware,
+    allowSession: (s) => !!s && !isSehOnlyAuth(s),
+    xlsx: XLSX,
+    ownerId: process.env.GPR_REVIEW_OWNER_ID,
+    serverAuthConfigured: gprSigningKey.trim().length >= 32 && !gprSigningKey.includes("change-in-production"),
+  });
+}
+
 app.get("/api/usuarios-admin", dashboardAuthMiddleware, async (req, res) => {
   if (!assertUsuariosAdminClave(req)) {
     return res.status(403).json({ error: "Clave de acceso incorrecta" });
