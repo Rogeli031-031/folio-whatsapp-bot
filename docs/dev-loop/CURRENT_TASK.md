@@ -2,7 +2,7 @@
 task_id: "HISTORICO-CIERRES-PROVINCIA-2026"
 status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-12-11T11:24:46-06:00"
+authorized_at: "2026-12-11T16:04:46-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
 
 objective: "Preparar y probar fuera de producción un registro versionado de los cierres de septiembre a noviembre de 2026 de Provincia, separado de presupuesto solicitado, programación, folios e IGF."
