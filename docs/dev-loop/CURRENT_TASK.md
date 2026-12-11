@@ -1,4 +1,4 @@
-# Rama propuesta: feat/gasto-presupuesto-real
+# Rama: Gasto-Presupuesto-Real
 task_id: "DASHBOARD-GPR-PRIMER-PASE"
 status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
@@ -30,6 +30,7 @@ contracts_in_force:
   - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
 
 allowed_actions:
+  - "Hacer commit y push solo en Gasto-Presupuesto-Real y abrir el PR en borrador, sin fusionar."
   - "Preparar un PR nuevo en la rama dedicada y ensayar la migración en una base aislada."
   - "Probar acceso exclusivo de Luis a pantalla y Excel, y confirmar que IGF sigue funcionando."
   - "Entregar el PR y el plan de publicación y reversión para revisión humana."
