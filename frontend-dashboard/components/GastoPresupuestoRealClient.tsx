@@ -10,6 +10,8 @@ const labels:Record<Serie,string>={
   PASIVO_REPORTADO:"Pasivos por separado",FACTURACION_COTEJADA:"Facturación cotejada",
 };
 const companyNames:Record<string,string>={E9:"Gas Uribe E9",E10:"Hidrogás E10"};
+const empresaNombre=(code:string|null|undefined)=>code?(companyNames[code]??code):"No identificada";
+const statusText=(estado:Outcome["estado"])=>estado==="COTEJADO"?"Dato cotejado":estado==="NO_COMPARABLE"?"No comparable":"Sin dato al corte";
 const field="rounded border border-slate-600 bg-slate-950 px-2 py-2 text-white";
 const pane="rounded-xl border border-slate-700 bg-slate-900 p-4 sm:p-6";
 const baseFilter:Filters={planta:"",empresa:"",mes:"",corte:"",revision:"",estacion:""};
@@ -128,8 +130,13 @@ export function GastoPresupuestoRealClient(){
       {data.estacion?<section className={pane}>
         <h2 className="text-lg font-semibold">Venta ARR · {stations.find(s=>s.codigo===data.estacion)?.etiqueta}</h2>
         <p>{data.venta?.kilos!==null&&data.venta?.kilos!=null?cantidad(data.venta.kilos)+" kg":"Sin volumen cotejado"}{data.venta?.litros?" · "+cantidad(data.venta.litros)+" L estimados":""}</p>
-        <p>Renta reportada: <strong>{display(data.rentaReportada??undefined)}</strong> · Facturación cotejada: <strong>{display(data.ventaFacturada??undefined)}</strong></p>
-        <p>Renta reportada por litro: {data.rentaPorLitro===null?"Sin comparación verificable":"$"+data.rentaPorLitro+" MXN/L"}</p>
+        <p className="text-sm text-slate-300">Mes {data.mes} · Corte {data.corte}{data.venta?.ultimaFecha?" · Última venta visible "+data.venta.ultimaFecha:""}</p>
+        <p>Renta reportada: <strong>{display(data.rentaReportada??undefined)}</strong>{data.comparacionEstacion?.empresaRenta?" · "+empresaNombre(data.comparacionEstacion.empresaRenta):""}. Pago no comprobado en esta fuente.</p>
+        <p>Facturación cotejada: <strong>{display(data.ventaFacturada??undefined)}</strong>{data.comparacionEstacion?.empresaFacturacion?" · "+empresaNombre(data.comparacionEstacion.empresaFacturacion):""}.</p>
+        <p>Empresa vendedora en el volumen ARR: {empresaNombre(data.comparacionEstacion?.empresaVendedoraArr)}. El filtro de empresa aplica al gasto y a la facturación, no atribuye ventas.</p>
+        <p>Renta reportada por litro: {data.rentaPorLitro===null?"No calculable con la evidencia disponible":"$"+data.rentaPorLitro+" MXN/L"}</p>
+        {!!data.comparacionEstacion?.motivos.length&&<ul className="list-disc space-y-1 pl-5 text-sm text-amber-200">{data.comparacionEstacion.motivos.map(m=><li key={m}>{m}</li>)}</ul>}
+        {!!data.venta?.canales?.length&&<ul aria-label="Volumen por canal" className="my-2 space-y-1 text-sm">{data.venta.canales.map(c=><li key={JSON.stringify([c.canal,c.subcanal])}>{c.canal??"Sin canal"} · {c.subcanal??"Sin subcanal"}: <strong>{cantidad(c.kilos)} kg</strong> · {cantidad(c.litros)} L estimados</li>)}</ul>}
         <p className="text-sm text-slate-300">{data.venta?.fuente??"La serie de venta puede faltar o tener un alias ambiguo. No se usa como facturación."}</p>
       </section>:<>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -138,6 +145,16 @@ export function GastoPresupuestoRealClient(){
         </div>
         <label className="flex items-center gap-2 text-sm">Serie de gráfica<select className={field} value={chart} onChange={e=>setChart(e.target.value as Serie)}>{SERIES.map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label>
         <Trend data={data} serie={chart}/>
+        {!!data.coberturaEmpresa?.length&&<section className={pane} aria-label="Cobertura por empresa">
+          <h2 className="font-semibold">Cobertura por empresa y periodo</h2>
+          <div className="mt-2 overflow-x-auto"><table className="min-w-[26rem] text-left text-sm">
+            <thead><tr>{["Mes","Empresa","Presupuesto solicitado","Gasto reportado"].map(k=><th className="px-2 py-1" key={k} scope="col">{k}</th>)}</tr></thead>
+            <tbody className="divide-y divide-slate-700">{data.coberturaEmpresa.map(r=><tr key={r.periodo+"|"+r.empresa}>
+              <td className="px-2 py-1">{r.periodo}</td><th scope="row" className="px-2 py-1">{empresaNombre(r.empresa)}</th>
+              <td className="px-2 py-1">{statusText(r.presupuesto)}</td><td className="px-2 py-1">{statusText(r.gastoReportado)}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </section>}
         <section className={pane}><h2 className="font-semibold">Qué cambió contra el mes anterior</h2><ul className="mt-2 grid gap-2 text-sm sm:grid-cols-2">{data.deltas.map(v=><li key={v.serie}>{labels[v.serie]}: <b>{display(v)}</b></li>)}</ul></section>
       </>}
       <section className={pane} aria-label="Detalle consultado">
