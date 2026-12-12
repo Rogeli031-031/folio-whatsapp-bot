@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { HistoricoCierresLink } from "@/components/HistoricoCierresClient";
+import { GastoPresupuestoRealLink } from "@/components/GastoPresupuestoRealClient";
 import {
   parseTokenFromQuery,
   getTokenFromStorage,
@@ -1979,6 +1980,7 @@ export function IgfForecastContent() {
             Compras
           </Link>
         )}
+        <GastoPresupuestoRealLink token={token} />
         <HistoricoCierresLink token={token} />
       </div>
       <main className={plantaFilter ? "flex-1 p-4 flex flex-col" : "flex-1 p-4"}>

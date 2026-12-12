@@ -7783,6 +7783,7 @@ app.get("/api/usuarios-admin/meta", dashboardAuthMiddleware, async (req, res) =>
 });
 
 require("./lib/gpr-historico-lectura").registerRoutes(app, { pool, auth: dashboardAuthMiddleware });
+require("./lib/gpr-provincia-consulta").registerRoutes(app, { pool, auth: dashboardAuthMiddleware });
 
 app.get("/api/usuarios-admin", dashboardAuthMiddleware, async (req, res) => {
   if (!assertUsuariosAdminClave(req)) {
