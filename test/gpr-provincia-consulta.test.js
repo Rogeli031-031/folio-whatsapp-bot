@@ -77,11 +77,14 @@ test("gráfica y variación no duplican detalle ni rellenan un mes faltante",()=
   const s=summarize(q,[r,{...r,nivel:"RUBRO"},{...r,empresa:"E10",centavos:"777"}]);
   assert.equal(s.totals.find(x=>x.periodo===q.mes&&x.serie===r.serie).centavos,"900");
   assert.equal(s.deltas.find(x=>x.serie===r.serie).centavos,null);
+  assert.deepEqual(s.coberturaEmpresa.find(x=>x.periodo===q.mes&&x.empresa==="E9"),{periodo:q.mes,empresa:"E9",presupuesto:"COTEJADO",gastoReportado:"SIN_DATO"});
+  assert.equal(s.coberturaEmpresa.find(x=>x.periodo==="2026-10"&&x.empresa==="E10").presupuesto,"SIN_DATO");
 });
 test("ARR alias ambiguo, ausencia y litro derivado se distinguen",()=>{
   assert.equal(salesResult({mapeada:true,ambigua:true,registros:10,kilos:"2"}).estado,"NO_COMPARABLE");
   assert.equal(salesResult({mapeada:true,ambigua:false,registros:0,kilos:null}).litros,null);
   assert.equal(salesResult({mapeada:true,ambigua:false,registros:2,kilos:"54"}).litros,"100.00");
+  assert.equal(salesResult({mapeada:true,ambigua:false,registros:1,kilos:"0"}).litros,"0.00");
 });
 
 const integ = process.env.GPR_POSTGRES_TEST === "1";
@@ -93,7 +96,7 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
   t.after(()=>db.close());
   await db.exec(`
     CREATE SCHEMA arr;
-    CREATE TABLE arr.ventas_diarias_pdv (plant_code text, fecha date, pdv_original text, kg numeric);
+    CREATE TABLE arr.ventas_diarias_pdv (plant_code text, fecha date, pdv_original text, kg numeric, canal text, subcanal text);
     CREATE TABLE public.roles (id integer PRIMARY KEY, clave text, nombre text);
     CREATE TABLE public.plantas (id integer PRIMARY KEY, clave text, nombre text);
     CREATE TABLE public.usuarios (id integer PRIMARY KEY, rol_id integer, planta_id integer, activo boolean);
@@ -108,9 +111,11 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
     INSERT INTO public.gpr_provincia_alias_arr VALUES
       ('EST_PRUEBA','ACAPULCO','ESTACION EJEMPLO B1','2026-11-01',null),
       ('EST_PRUEBA','ACAPULCO','ESTACION EJEMPLO B1','2026-11-10',null);
-    INSERT INTO arr.ventas_diarias_pdv VALUES ('Acapulco','2026-11-05','ESTACION EJEMPLO B1',27),
-      ('Acapulco','2026-11-11','ESTACION EJEMPLO B1',27),('Puebla','2026-11-11','ESTACION EJEMPLO B1',999),
-      ('Acapulco','2026-10-31','ESTACION EJEMPLO B1',999),('Acapulco','2026-11-12','NO MAPEADO',999);
+    INSERT INTO arr.ventas_diarias_pdv VALUES ('Acapulco','2026-11-05','ESTACION EJEMPLO B1',27,'Casa','Carburación'),
+      ('Acapulco','2026-11-11','ESTACION EJEMPLO B1',27,'Casa','Portátil'),
+      ('Puebla','2026-11-11','ESTACION EJEMPLO B1',999,'Casa','Carburación'),
+      ('Acapulco','2026-10-31','ESTACION EJEMPLO B1',999,'Casa','Carburación'),
+      ('Acapulco','2026-11-12','NO MAPEADO',999,'Casa','Carburación');
     INSERT INTO public.gpr_provincia_revision
       (empresa,periodo,serie,revision,vigente_desde,registrado_en,estado,base_comparacion,fuente,huella)
     VALUES
@@ -137,8 +142,40 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
   await assert.rejects(db.exec("INSERT INTO public.gpr_provincia_linea VALUES (2,'RUBRO','SUELDO_NOMINAL','',null,'COTEJADO',999,'Resumen!G9')"));
   const q=g({estacion:"EST_PRUEBA",corte:"2026-12-09"});
   let z=await readConsulta(db,q);
-  assert.equal(z.data.venta.kilos,"54.00");assert.equal(z.data.venta.litros,"100.00");assert.equal(z.data.rentaPorLitro,"0.70");
+  assert.equal(z.data.venta.kilos,"54.00");assert.equal(z.data.venta.litros,"100.00");assert.equal(z.data.rentaPorLitro,null);
+  assert.deepEqual(z.data.venta.canales,[
+    {canal:"Casa",subcanal:"Carburación",kilos:"27.00",litros:"50.00"},
+    {canal:"Casa",subcanal:"Portátil",kilos:"27.00",litros:"50.00"}
+  ]);
   assert.equal(z.data.ventaFacturada.centavos,null);assert.equal(z.data.rentaReportada.centavos,"7000");
+  assert.equal(z.data.comparacionEstacion.empresaRenta,"E10");
+  assert.equal(z.data.comparacionEstacion.empresaVendedoraArr,null);
+  assert.equal(z.data.comparacionEstacion.pagoComprobado,"SIN_DATO");
+  assert.equal(z.data.comparacionEstacion.estado,"NO_COMPARABLE");
+  const parcial=await readConsulta(db,g({estacion:"EST_PRUEBA",corte:"2026-11-10"}));
+  assert.equal(parcial.data.venta.litros,"50.00");
+  assert.equal(parcial.data.comparacionEstacion.corteDentroDelMes,true);
+  assert.equal(parcial.data.rentaPorLitro,null);
+  assert.match(parcial.data.comparacionEstacion.motivos[0],/no incluye todo el mes/);
+  // Una recarga cambia la serie comercial actual para ese corte; el gasto no se reescribe.
+  await db.exec("UPDATE arr.ventas_diarias_pdv SET kg=54 WHERE plant_code='Acapulco' AND fecha='2026-11-05'");
+  const recarga=await readConsulta(db,q);
+  assert.equal(recarga.data.venta.litros,"150.00");
+  assert.equal(recarga.data.rentaReportada.centavos,"7000");
+  assert.equal(recarga.data.rentaPorLitro,null);
+  assert.match(recarga.data.venta.fuente,/carga vigente.*no es una versión histórica/);
+  await db.exec("UPDATE arr.ventas_diarias_pdv SET kg=27 WHERE plant_code='Acapulco' AND fecha='2026-11-05'");
+  await db.exec(`
+    INSERT INTO public.gpr_provincia_revision(empresa,periodo,serie,revision,vigente_desde,registrado_en,estado,base_comparacion,fuente,huella)
+    VALUES ('E9','2026-11-01','FACTURACION_COTEJADA',1,'2026-11-30','2026-11-30','COTEJADO','ORDINARIO','Factura de ensayo',repeat('f',64));
+    INSERT INTO public.gpr_provincia_linea VALUES (6,'ESTACION','FACTURACION_TOTAL','EST_PRUEBA','EST_PRUEBA','COTEJADO',25000,'Control!H5');
+  `);
+  const factura=await readConsulta(db,q);
+  assert.equal(factura.data.ventaFacturada.centavos,"25000");
+  assert.equal(factura.data.comparacionEstacion.empresaFacturacion,"E9");
+  assert.equal(factura.data.comparacionEstacion.empresaVendedoraArr,null);
+  assert.equal(factura.data.rentaPorLitro,null);
+  assert.match(factura.data.comparacionEstacion.motivos.join(" "),/empresas distintas/);
   assert.equal(await readConsulta(db,{...q,estacion:"PUE_PRUEBA"}).then(x=>x.status),404);
   await db.exec("INSERT INTO public.gpr_provincia_alias_arr VALUES ('EST_OTRA','ACAPULCO','ESTACION EJEMPLO B1','2026-11-15',null)");
   z=await readConsulta(db,q);
@@ -157,7 +194,7 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
   const query="?planta=ACAPULCO&mes=2026-11&corte=2026-12-09&estacion=EST_PRUEBA";
   for(const [id,role] of [[101,"ZP"],[102,"GA"],[102,"AD"],[103,"GG"]]){
     const response=await request(query,id,role);assert.equal(response.status,200);
-    assert.equal((await response.json()).rentaPorLitro,"0.70");
+    assert.equal((await response.json()).rentaPorLitro,null);
     assert.match(response.headers.get("cache-control"),/no-store/);
   }
   const access=await request("/acceso",102,"AD",{plantas_permitidas:["PUEBLA"]});
@@ -181,8 +218,18 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
     const ex=await request("/excel"+query,id,role);assert.equal(ex.status,200);
     const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(await ex.arrayBuffer()));
     assert.equal(book.getWorksheet("Venta por estación").getCell("B4").value,"100.00");
-    assert.equal(book.getWorksheet("Consulta").getCell("I4").value,70);
+    const estacion=book.getWorksheet("Venta por estación");
+    assert.equal(estacion.getCell("B5").value,null);
+    assert.equal(estacion.getCell("B7").value,250);
+    assert.equal(estacion.getCell("B16").value,"No identificada");
+    const valores=book.getWorksheet("Consulta").getRows(4,2).map(row=>row.getCell(9).value).sort((a,b)=>a-b);
+    assert.deepEqual(valores,[70,250]);
   }
+  const excelCobertura=await request("/excel"+puebla,104,"GG");
+  assert.equal(excelCobertura.status,200);
+  const workbookCobertura=new ExcelJS.Workbook();await workbookCobertura.xlsx.load(Buffer.from(await excelCobertura.arrayBuffer()));
+  const hojaCobertura=workbookCobertura.getWorksheet("Cobertura");
+  assert.deepEqual(hojaCobertura.getRow(5).values.slice(1),["2026-11","E7","COTEJADO","SIN_DATO"]);
   await db.exec("UPDATE public.usuarios SET activo=false WHERE id=102");
   for(const suffix of ["/acceso",query,"/excel"+query])
     assert.equal((await request(suffix,102,"AD")).status,403);
