@@ -19,6 +19,7 @@ const dirs=[
   {id:104,role_key:"GG",plant_name:"Puebla"},
   {id:105,role_key:"GG",plant_name:"Acapulco"},
   {id:106,role_key:"GA",plant_name:null},
+  {id:108,role_key:"AD",plant_name:null},
 ];
 const get=(id,role,other={})=>getScope(configured(env),sess(id,role,other),dirs.find(x=>x.id===id),clock());
 test("apagado por defecto, sin identidad inequívoca o delegación explícita",()=>{
@@ -36,6 +37,23 @@ test("solo titular, delegación y GG designado ven Acapulco; otros GG su planta"
   assert.deepEqual(get(103,"GG",{scope:"seh"}),[]);
   assert.deepEqual(get(103,"GG",{exp:0}),[]);
   assert.deepEqual(getScope(configured(env),sess(103,"GG"),{...dirs[2],plant_key:"PUEBLA"},clock()),[]);
+});
+test("AD en sesión y GA en directorio solo para la identidad delegada",()=>{
+  assert.deepEqual(get(102,"AD",{plantas_permitidas:["PUEBLA"]}),["ACAPULCO"]);
+  assert.deepEqual(get(102,"GA"),["ACAPULCO"]);
+  const all=configured({...env,GPR_PROVINCIA_PLANTAS_DELEGADA:"PUEBLA,TEHUACAN,ACAPULCO,QUERETARO,SAN_LUIS,MORELOS"});
+  assert.equal(getScope(all,sess(102,"AD"),dirs[1],clock()).length,6);
+  for (const role of ["ZP","GG","GV","CF_CDMX","ad"]) assert.deepEqual(get(102,role),[]);
+  assert.deepEqual(get(106,"AD",{actor_nombre:"Delegada de prueba"}),[]);
+  assert.deepEqual(get(108,"AD"),[]);
+  assert.deepEqual(get(102,"AD",{scope:"seh"}),[]);
+  assert.deepEqual(get(102,"AD",{seh_only:true}),[]);
+  assert.deepEqual(get(102,"AD",{exp:0}),[]);
+  for (const role_key of ["AD","GG","GV","ZP"]) {
+    assert.deepEqual(getScope(configured(env),sess(102,"AD"),{...dirs[1],role_key},clock()),[]);
+  }
+  assert.deepEqual(getScope(configured(env),sess(102,"AD"),null,clock()),[]);
+  assert.deepEqual(getScope(configured(env),sess(102,"AD"),dirs[5],clock()),[]);
 });
 test("filtros estrictos sin acceso por claves forzadas",()=>{
   const base={planta:"ACAPULCO",mes:"2026-11",corte:"2026-12-10",estacion:"EST_PRUEBA"};
@@ -79,10 +97,10 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
     CREATE TABLE public.roles (id integer PRIMARY KEY, clave text, nombre text);
     CREATE TABLE public.plantas (id integer PRIMARY KEY, clave text, nombre text);
     CREATE TABLE public.usuarios (id integer PRIMARY KEY, rol_id integer, planta_id integer, activo boolean);
-    INSERT INTO public.roles VALUES (1,'ZP','Director ZP'),(2,'GA','Gerencia Regional'),(3,'GG','Gerencia General');
+    INSERT INTO public.roles VALUES (1,'ZP','Director ZP'),(2,'GA','Gerencia Regional'),(3,'GG','Gerencia General'),(4,'AD','Asistencia de Dirección');
     INSERT INTO public.plantas VALUES (1,'A','Acapulco'),(2,'P','Puebla');
     INSERT INTO public.usuarios VALUES (101,1,null,true),(102,2,null,true),(103,3,1,true),
-      (104,3,2,true),(105,3,1,true),(106,2,null,true),(107,3,1,false);`);
+      (104,3,2,true),(105,3,1,true),(106,2,null,true),(107,3,1,false),(108,4,null,true);`);
   const sql=fs.readFileSync(path.join(__dirname,"../sql/20261212_gpr_provincia_consulta.sql"),"utf8");
   await db.exec(sql);await db.exec(sql);
   await db.exec(`
@@ -137,19 +155,35 @@ test("PostgreSQL aislado: migración, cortes, cruce de estación y recorrido HTT
   const endpoint="http://127.0.0.1:"+server.address().port+PATH;
   const request=(suffix,id,role,extra={})=>fetch(endpoint+suffix,{headers:id?{Authorization:"Bearer "+createDashboardToken({actor_id:id,role,...extra})}:{}});
   const query="?planta=ACAPULCO&mes=2026-11&corte=2026-12-09&estacion=EST_PRUEBA";
-  for(const [id,role] of [[101,"ZP"],[102,"GA"],[103,"GG"]]){
+  for(const [id,role] of [[101,"ZP"],[102,"GA"],[102,"AD"],[103,"GG"]]){
     const response=await request(query,id,role);assert.equal(response.status,200);
     assert.equal((await response.json()).rentaPorLitro,"0.70");
     assert.match(response.headers.get("cache-control"),/no-store/);
   }
+  const access=await request("/acceso",102,"AD",{plantas_permitidas:["PUEBLA"]});
+  assert.equal(access.status,200);
+  assert.deepEqual((await access.json()).plantas.map(p=>p.id),["ACAPULCO"]);
+  assert.equal((await request("/acceso",106,"AD")).status,403);
+  assert.equal((await request("/acceso",108,"AD")).status,403);
   for(const suffix of [query,"/excel"+query]){
     assert.equal((await request(suffix)).status,401);
-    for(const [id,role] of [[104,"GG"],[105,"GG"],[106,"GA"],[107,"GG"]])
+    for(const [id,role] of [[104,"GG"],[105,"GG"],[106,"GA"],[106,"AD"],[107,"GG"],[108,"AD"]])
       assert.equal((await request(suffix,id,role)).status,403);
     assert.equal((await request(suffix,101,"ZP",{scope:"seh"})).status,403);
+    assert.equal((await request(suffix,102,"AD",{scope:"seh"})).status,403);
+    assert.equal((await fetch(endpoint+suffix,{headers:{Authorization:"Bearer sesion-no-valida"}})).status,401);
   }
-  const ex=await request("/excel"+query,103,"GG");assert.equal(ex.status,200);
-  const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(await ex.arrayBuffer()));
-  assert.equal(book.getWorksheet("Venta por estación").getCell("B4").value,"100.00");
-  assert.equal(book.getWorksheet("Consulta").getCell("I4").value,70);
+  const puebla="?planta=PUEBLA&mes=2026-11&corte=2026-12-09";
+  assert.equal((await request(puebla,104,"GG")).status,200);
+  for(const suffix of [puebla,"/excel"+puebla])
+    assert.equal((await request(suffix,102,"AD",{plantas_permitidas:["PUEBLA"]})).status,403);
+  for(const [id,role] of [[101,"ZP"],[102,"AD"],[103,"GG"]]){
+    const ex=await request("/excel"+query,id,role);assert.equal(ex.status,200);
+    const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(await ex.arrayBuffer()));
+    assert.equal(book.getWorksheet("Venta por estación").getCell("B4").value,"100.00");
+    assert.equal(book.getWorksheet("Consulta").getCell("I4").value,70);
+  }
+  await db.exec("UPDATE public.usuarios SET activo=false WHERE id=102");
+  for(const suffix of ["/acceso",query,"/excel"+query])
+    assert.equal((await request(suffix,102,"AD")).status,403);
 });
