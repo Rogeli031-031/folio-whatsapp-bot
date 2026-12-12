@@ -4,7 +4,7 @@
 task_id: "DASHBOARD-GPR-PROVINCIA-LECTURA-DETALLE-2026"
 status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-12-11T23:17:00-06:00"
+authorized_at: "2026-12-11T23:54:28-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
 
 objective: "Preparar y probar fuera de producción la primera vista consultable de Gasto Presupuesto Real para las seis plantas de Provincia (siete empresas) con un lector privado común de presupuesto, cierre reportado y venta ARR por estación, listo para integración posterior con los chats."
