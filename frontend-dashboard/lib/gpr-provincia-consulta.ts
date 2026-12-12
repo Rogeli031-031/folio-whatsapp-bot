@@ -9,7 +9,11 @@ export type GprData={
   planta:string;empresas:string[];mes:string;corte:string;revision:number|null;versiones:number[];historial:Array<{empresa:string;serie:Serie;revision:number;vigencia:string;fuente:string}>;
   estaciones:Estacion[];estacion:string|null;rentaPorLitro:string|null;
   rentaReportada:Outcome|null;ventaFacturada:Outcome|null;
-  venta:null|{estado:Outcome["estado"];kilos:string|null;litros:string|null;fuente?:string;ultimaFecha?:string};
+  venta:null|{estado:Outcome["estado"];kilos:string|null;litros:string|null;fuente?:string;ultimaFecha:string|null;
+    canales:Array<{canal:string|null;subcanal:string|null;kilos:string;litros:string}>};
+  comparacionEstacion:null|{estado:Outcome["estado"];motivos:string[];empresaRenta:string|null;empresaFacturacion:string|null;
+    empresaVendedoraArr:string|null;pagoComprobado:"SIN_DATO";corteDentroDelMes:boolean;ultimoDiaMes:string};
+  coberturaEmpresa:Array<{periodo:string;empresa:string;presupuesto:Outcome["estado"];gastoReportado:Outcome["estado"]}>;
   rows:Linea[];totals:Array<Outcome&{periodo:string;serie:Serie}>;
   deltas:Array<Outcome&{serie:Serie}>;gastoPresupuesto:Outcome;
 };
