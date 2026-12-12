@@ -1,31 +1,42 @@
-# Rama: Historico-Cierres-Provincia
-task_id: "HISTORICO-CIERRES-PROVINCIA-2026"
-status: DONE_PENDING_REVIEW
+# Rama: Dashboard-Historico-Cierres-Consulta
+task_id: "DASHBOARD-HISTORICO-CIERRES-CONSULTA-2026"
+status: AUTHORIZED
 authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-12-11T16:04:46-06:00"
+authorized_at: "2026-12-11T21:34:00-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
 
-objective: "Preparar y probar fuera de producción un registro versionado de los cierres de septiembre a noviembre de 2026 de Provincia, separado de presupuesto solicitado, programación, folios e IGF."
+objective: "Preparar y probar fuera de producción una vista privada para que Luis consulte los ocho controles de gasto ya cargados, sin alterar datos ni permisos productivos."
+
 in_scope:
   - "docs/dev-loop/CURRENT_TASK.md"
-  - "sql/20261211_gpr_historico_cierres.sql"
-  - "lib/gpr-historico-cierres.js"
-  - "test/gpr-historico-cierres.test.js"
-  - "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+  - "docs/dev-loop/reports/DASHBOARD-HISTORICO-CIERRES-CONSULTA-2026.md"
+  - "server.js"
+  - "lib/gpr-historico-lectura.js"
+  - "test/gpr-historico-lectura.test.js"
+  - "frontend-dashboard/app/historico-cierres/page.tsx"
+  - "frontend-dashboard/components/HistoricoCierresClient.tsx"
+  - "frontend-dashboard/components/IgfForecastClient.tsx (solo enlace de navegación y visibilidad; sin lógica IGF)"
+  - "frontend-dashboard/lib/gpr-historico-lectura.ts"
+
 out_of_scope:
-  - "Producción, cargas reales, despliegue, integración, cambios a main, #216, IGF, ARR, Compras, Claude, roles vigentes y Director IA."
-  - "Nómina individual, nombres, salarios, comprobantes personales y archivos privados en GitHub."
-  - "Publicar estados finales, distribuir importes sin detalle de origen o llenar faltantes con cero."
+  - "Pilotaje Acapulco #216, IGF y ARR (lógica, resultados y datos), Compras, SEH, Claude, Director IA y sus contratos."
+  - "Nómina, detalle de estaciones o unidades, presupuesto, cheques, otros cierres, exportación y accesos de terceros."
+  - "Migraciones, escrituras, credenciales, permisos, configuración y despliegues de producción."
+
 contracts_in_force:
   - "docs/director-ia/DIRECTOR_IA_CONSTITUTION.md"
   - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
   - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
+
 allowed_actions:
-  - "Diseñar y ensayar DDL aditivo en PostgreSQL aislado. Modelar empresa, mes, serie, rubro, revisión, vigencia, estado, huella y referencia de origen."
-  - "Preparar validación previa de archivos sin escritura; separar E9/E10, evitar duplicar folios y preservar valor ausente con motivo. Incorporar dimensiones de estación/unidad solo cuando sean explícitas y verificables; no distribuir totales."
-  - "Usar datos sintéticos en las pruebas versionadas; prevalidar los controles cotejados localmente sin publicar importes privados y comprobar que una carga repetida no duplica ni sobrescribe."
-  - "Hacer commit y push solo a Historico-Cierres-Provincia, después de autorización humana, entregar PR en borrador y plan de carga/reversión para revisión. No fusionar."
+  - "Implementar consulta GET de los ocho TOTAL_REPORTADO cotejados de E7/E8/E12, usando la sesión existente y un control en servidor que deniegue a todos salvo la cuenta titular autorizada; cerrar por defecto si faltan condiciones."
+  - "Mostrar empresa, periodo, monto y vigencia; distinguir no cargado de cero, indicar cobertura 3/7, 2/7 y 3/7 y no presentar los datos como cierre FINAL o total comparable de Provincia."
+  - "Probar fuera de producción con datos sintéticos: titular y otros usuarios, no acceso directo, meses faltantes, fecha de vigencia y regresión IGF/Compras. Documentar los requisitos y reversión sin ejecutarlos."
+  - "Tras G1 humano, hacer commit y push solo a Dashboard-Historico-Cierres-Consulta y entregar PR en borrador para revisión."
+
 forbidden_actions:
-  - "Editar la autorización humana, aprobar gates, cargar datos en producción, subir datos privados/credenciales a GitHub, modificar main, fusionar o desplegar."
+  - "Firmar por Luis, guardar datos privados o identificadores de sesión en Git, desplegar, hacer merge o tocar main."
+  - "Exponer orígenes privados, convertir faltantes en cero, cambiar el lote o ampliar permisos."
+
 max_attempts: 1
-result_report_path: "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+result_report_path: "docs/dev-loop/reports/DASHBOARD-HISTORICO-CIERRES-CONSULTA-2026.md"
