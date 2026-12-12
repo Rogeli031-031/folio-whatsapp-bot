@@ -7782,6 +7782,8 @@ app.get("/api/usuarios-admin/meta", dashboardAuthMiddleware, async (req, res) =>
   }
 });
 
+require("./lib/gpr-historico-lectura").registerRoutes(app, { pool, auth: dashboardAuthMiddleware });
+
 app.get("/api/usuarios-admin", dashboardAuthMiddleware, async (req, res) => {
   if (!assertUsuariosAdminClave(req)) {
     return res.status(403).json({ error: "Clave de acceso incorrecta" });
