@@ -1,31 +1,36 @@
-# Rama: Historico-Cierres-Provincia
-task_id: "HISTORICO-CIERRES-PROVINCIA-2026"
+# Rama: Rotacion-Firma-Dashboard-Sin-Corte
+task_id: "DASHBOARD-ROTACION-FIRMA-SIN-CORTE-2026"
 status: DONE_PENDING_REVIEW
 authorized_by: "HUMAN_APPROVER"
-authorized_at: "2026-12-11T16:04:46-06:00"
+authorized_at: "2026-12-11T22:17:00-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
 
-objective: "Preparar y probar fuera de producción un registro versionado de los cierres de septiembre a noviembre de 2026 de Provincia, separado de presupuesto solicitado, programación, folios e IGF."
+objective: "Preparar y probar fuera de producción el cambio de firma del Dashboard sin invalidar enlaces vigentes antes de su vencimiento original."
+
 in_scope:
   - "docs/dev-loop/CURRENT_TASK.md"
-  - "sql/20261211_gpr_historico_cierres.sql"
-  - "lib/gpr-historico-cierres.js"
-  - "test/gpr-historico-cierres.test.js"
-  - "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+  - "docs/dev-loop/reports/DASHBOARD-ROTACION-FIRMA-SIN-CORTE-2026.md"
+  - "lib/dashboard-auth.js"
+  - "lib/dashboard-signing-rotation.js"
+  - "test/dashboard-signing-rotation.test.js"
+
 out_of_scope:
-  - "Producción, cargas reales, despliegue, integración, cambios a main, #216, IGF, ARR, Compras, Claude, roles vigentes y Director IA."
-  - "Nómina individual, nombres, salarios, comprobantes personales y archivos privados en GitHub."
-  - "Publicar estados finales, distribuir importes sin detalle de origen o llenar faltantes con cero."
+  - "PR #216, PR #218, cambios de roles y permisos, frontend, lógica de IGF y ARR, Reportes Provincia y Director IA."
+  - "Cambios de credenciales, configuración, datos o despliegues de producción; habilitar el histórico; fusionar; tocar main."
+
 contracts_in_force:
   - "docs/director-ia/DIRECTOR_IA_CONSTITUTION.md"
   - "docs/director-ia/DIRECTOR_IA_ARCHITECTURE_INDEX.md"
-  - "docs/director-ia/FINANCIAL-ACTUAL-EVIDENCE-CONTRACT.md"
+
 allowed_actions:
-  - "Diseñar y ensayar DDL aditivo en PostgreSQL aislado. Modelar empresa, mes, serie, rubro, revisión, vigencia, estado, huella y referencia de origen."
-  - "Preparar validación previa de archivos sin escritura; separar E9/E10, evitar duplicar folios y preservar valor ausente con motivo. Incorporar dimensiones de estación/unidad solo cuando sean explícitas y verificables; no distribuir totales."
-  - "Usar datos sintéticos en las pruebas versionadas; prevalidar los controles cotejados localmente sin publicar importes privados y comprobar que una carga repetida no duplica ni sobrescribe."
-  - "Hacer commit y push solo a Historico-Cierres-Provincia, después de autorización humana, entregar PR en borrador y plan de carga/reversión para revisión. No fusionar."
+  - "Preparar compatibilidad temporal con ambas claves, desactivada por defecto. Solo emitir enlaces con la clave nueva desde el corte explícito, una vez comprobada la compatibilidad en todas las instancias."
+  - "Conservar el vencimiento original y retirar la aceptación anterior a más tardar al final de la vigencia máxima desde la última emisión con ella. No relajar roles, usos ni alcance SEH."
+  - "Probar fuera de producción con claves ficticias: Dashboard, Compras, perfiles de planta, enlaces de WhatsApp, descarga Cómo cambió de IGF, SEH, configuración incompleta y rechazo de enlaces vencidos y alterados."
+  - "Documentar despliegue gradual, condiciones para detenerlo y reversión sin ejecutarlos. Tras G1, hacer commit y push solo a esta rama y abrir PR en borrador."
+
 forbidden_actions:
-  - "Editar la autorización humana, aprobar gates, cargar datos en producción, subir datos privados/credenciales a GitHub, modificar main, fusionar o desplegar."
+  - "Firmar por Luis, guardar claves o tokens reales, extender su vigencia, ampliar permisos ni alterar contratos."
+  - "Publicar o fusionar, habilitar el histórico mientras la firma anterior se siga aceptando, o tocar Render o main."
+
 max_attempts: 1
-result_report_path: "docs/dev-loop/reports/HISTORICO-CIERRES-PROVINCIA-2026.md"
+result_report_path: "docs/dev-loop/reports/DASHBOARD-ROTACION-FIRMA-SIN-CORTE-2026.md"
