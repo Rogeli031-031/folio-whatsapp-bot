@@ -2,7 +2,7 @@
 # Repositorio: Rogeli031-031/folio-whatsapp-bot
 # Borrador para revisión; no autoriza implementación ni publicación.
 task_id: "DASHBOARD-GPR-PROVINCIA-LECTURA-DETALLE-2026"
-status: DONE_PENDING_REVIEW
+status: CLOSED
 authorized_by: "HUMAN_APPROVER"
 authorized_at: "2026-12-11T23:54:28-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
