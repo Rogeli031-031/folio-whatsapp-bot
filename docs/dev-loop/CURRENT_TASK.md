@@ -1,6 +1,6 @@
 # Rama: Rotacion-Firma-Dashboard-Sin-Corte
 task_id: "DASHBOARD-ROTACION-FIRMA-SIN-CORTE-2026"
-status: IN_PROGRESS
+status: DONE_PENDING_REVIEW
 authorized_by: "HUMAN_APPROVER"
 authorized_at: "2026-12-11T22:17:00-06:00"
 human_authorization: "AUTHORIZED_BY_HUMAN: Luis Rogelio Zaragoza Alvarez 2026-12-11"
