@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { HistoricoCierresLink } from "@/components/HistoricoCierresClient";
 import {
   parseTokenFromQuery,
   getTokenFromStorage,
@@ -1978,6 +1979,7 @@ export function IgfForecastContent() {
             Compras
           </Link>
         )}
+        <HistoricoCierresLink token={token} />
       </div>
       <main className={plantaFilter ? "flex-1 p-4 flex flex-col" : "flex-1 p-4"}>
         <section className={`rounded-lg border border-slate-700 bg-slate-800/60 p-4 ${plantaFilter ? "flex-shrink-0" : ""}`}>
